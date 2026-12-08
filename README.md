@@ -7,7 +7,7 @@ Relay Prep is a native Windows desktop assistant. Its single workspace shows the
 1. Download the Windows x64 installer from [GitHub Releases](https://github.com/swathikiranneduri/relay-prep/releases).
 2. Launch Relay Prep. The appearance button switches between **Transparent** and **Dark**. Open **Settings** and enter a key from the [OpenAI Platform API keys page](https://platform.openai.com/api-keys). Windows encrypts the saved key for your account. A configured process-level `OPENAI_API_KEY` also works.
 3. Add résumé, job description, or notes in their tabs. Paste PDF text, or import TXT, Markdown, or DOCX files. Context stays in memory until you close the app. Each context field sends up to 24,000 characters.
-4. Select a microphone. **Test mic** measures the input locally without an upload. **Start mic** sends audio to OpenAI for transcription in roughly six-second chunks. Relay Prep keeps recording while it waits out temporary API rate limits and reports skipped audio if the queue fills. **Stop mic** releases the device and cancels pending rate-limit retries. **Refresh** reloads the Windows input list.
+4. Select a microphone. **Test mic** measures the input locally without an upload. **Start mic** streams audio to OpenAI and displays partial results as they arrive. **Stop mic** releases the device and lets the final words finish. **Refresh** reloads the Windows input list. Enable **Economy transcription** in Settings to use roughly six-second uploads and retry short-lived API throttling.
 5. Press **Ctrl+Enter** or click **Generate**. If Windows cannot register the shortcut globally, the header reads **Ctrl+Enter in app only**. Choose **STAR answer** for a structured format. You can type a question to override the transcript.
 6. To ask about your screen, select a display and click **Capture screen**. Review the thumbnail or remove it. **Generate** submits the attached image with your optional question. The app applies exclusion before showing the window and checks Windows affinity before taking a screenshot.
 
@@ -29,7 +29,7 @@ HuddleMate's public feature descriptions informed the workflow. Relay Prep uses 
 
 ## API costs
 
-Downloading the installer and hosting the project on GitHub are free. OpenAI charges your Platform project separately for API usage. Relay Prep uses `gpt-transcribe` (listed at about US$0.0045 per minute of submitted audio) and `gpt-6-luna` for answers and screenshot analysis. Images count as model input. [OpenAI pricing](https://platform.openai.com/pricing/)
+Downloading the installer and hosting the project on GitHub are free. OpenAI charges your Platform project separately for API usage. Live transcription uses `gpt-live-transcribe` (listed at US$0.017 per submitted audio minute). Economy uses `gpt-transcribe` (listed at about US$0.0045 per submitted audio minute). Answers and screenshot analysis use `gpt-6-luna`. Images count as model input. [OpenAI pricing](https://platform.openai.com/pricing/)
 
 ## Build and checks
 

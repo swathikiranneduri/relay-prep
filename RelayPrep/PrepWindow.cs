@@ -23,6 +23,7 @@ internal sealed partial class PrepWindow : Form
     private readonly TextBox keyInput = new() { UseSystemPasswordChar = true, Width = 240, AccessibleName = "OpenAI Platform API key" };
     private readonly CheckBox star = new() { Text = "STAR answer", AutoSize = true };
     private readonly CheckBox pin = new() { Text = "Always on top", AutoSize = true };
+    private readonly CheckBox economy = new() { Text = "Economy transcription (six-second chunks)", AutoSize = true };
     private readonly PictureBox preview = new() { Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom, BackColor = Surface };
     private readonly Button start = Button("Start mic", accent: true);
     private readonly Button testMic = Button("Test mic");
@@ -40,17 +41,21 @@ internal sealed partial class PrepWindow : Form
     private CancellationTokenSource? answer;
     private byte[]? screenshot;
     private string? key;
+    private string? latestLiveTranscript;
     private bool hotkey;
     private bool transparent;
     private bool movingOrSizing;
     private int latestInputLevel;
     private static readonly string AppearancePath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RelayPrep", "appearance");
+    private static readonly string TranscriptionModePath = Path.Combine(Path.GetDirectoryName(AppearancePath)!, "transcription-mode");
 
     internal PrepWindow(bool? startTransparent = null)
     {
         try { transparent = startTransparent ?? (File.Exists(AppearancePath) && File.ReadAllText(AppearancePath) == "transparent"); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { transparent = false; }
+        try { economy.Checked = File.Exists(TranscriptionModePath) && File.ReadAllText(TranscriptionModePath) == "economy"; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { economy.Checked = false; }
         api = new(http);
         Text = "Relay Prep";
         Icon = SystemIcons.Application;
@@ -86,6 +91,18 @@ internal sealed partial class PrepWindow : Form
         capture.Click += async (_, _) => await CaptureAsync();
         remove.Click += (_, _) => SetScreenshot(null);
         pin.CheckedChanged += (_, _) => TopMost = pin.Checked;
+        economy.CheckedChanged += (_, _) =>
+        {
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(TranscriptionModePath)!);
+                File.WriteAllText(TranscriptionModePath, economy.Checked ? "economy" : "live");
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                message.Text = "Windows could not save the transcription preference.";
+            }
+        };
         question.AccessibleName = "Optional typed question";
 
         RefreshMicrophones();
@@ -209,7 +226,7 @@ internal sealed partial class PrepWindow : Form
         var page = Card();
         var save = Button("Save key", accent: true);
         var clear = Button("Forget saved key");
-        var body = Grid(1, AutoRow(), AutoRow(), AutoRow(), AutoRow(), AutoRow());
+        var body = Grid(1, AutoRow(), AutoRow(), AutoRow(), AutoRow(), AutoRow(), AutoRow());
         body.Controls.Add(Heading("OpenAI Platform"), 0, 0);
         body.Controls.Add(Label("API key"), 0, 1);
         keyInput.BackColor = Field;
@@ -217,6 +234,8 @@ internal sealed partial class PrepWindow : Form
         body.Controls.Add(Flow(keyInput, save, clear), 0, 2);
         body.Controls.Add(Label("Windows encrypts your saved API key."), 0, 3);
         body.Controls.Add(Flow(pin), 0, 4);
+        economy.ForeColor = Ink;
+        body.Controls.Add(Flow(economy), 0, 5);
         page.Controls.Add(body);
         save.Click += (_, _) =>
         {
@@ -305,28 +324,36 @@ internal sealed partial class PrepWindow : Form
         if (recording is not null || devices.SelectedItem is not MicrophoneDevice device) return;
         string currentKey = "";
         if (!testOnly && !TryKey(out currentKey)) return;
+        bool useLive = !testOnly && !economy.Checked;
+        string transcriptBeforeRecording = transcript.Text;
         using var session = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         if (testOnly) session.CancelAfter(TimeSpan.FromSeconds(7));
         recording = session;
-        start.Enabled = devices.Enabled = refreshMic.Enabled = testMic.Enabled = false;
+        start.Enabled = devices.Enabled = refreshMic.Enabled = testMic.Enabled = economy.Enabled = false;
         stop.Enabled = true;
         micStatus.Text = "Opening input";
-        transcriptionStatus.Text = testOnly ? "Local mic test" : "Waiting for audio";
+        transcriptionStatus.Text = testOnly ? "Local mic test" : useLive ? "Connecting live transcript" : "Waiting for audio";
         message.Text = testOnly ? "Speak normally for a few seconds. This test stays on your PC." : "";
         int largestPeak = 0;
         int skippedChunks = 0;
-        var audio = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(10) { FullMode = BoundedChannelFullMode.DropOldest },
+        var micReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var audio = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(useLive ? 25 : 10) { FullMode = BoundedChannelFullMode.DropOldest },
             _ =>
             {
-                int skippedSeconds = Interlocked.Increment(ref skippedChunks) * Microphone.TranscriptionChunkSeconds;
-                Post(() => message.Text = $"OpenAI is behind. About {skippedSeconds}s of older audio was skipped.");
+                int skipped = Interlocked.Increment(ref skippedChunks);
+                if (skipped != 1 && skipped % 5 != 0) return;
+                Post(() => message.Text = "The connection fell behind. Some older microphone audio was skipped.");
             });
         Task producer = Task.Run(() =>
         {
             try
             {
                 Microphone.Record(device.Id,
-                    () => Post(() => { if (!session.IsCancellationRequested) micStatus.Text = "Listening"; }),
+                    () =>
+                    {
+                        micReady.TrySetResult();
+                        Post(() => { if (!session.IsCancellationRequested) micStatus.Text = "Listening"; });
+                    },
                     peak =>
                     {
                         largestPeak = Math.Max(largestPeak, peak);
@@ -339,31 +366,30 @@ internal sealed partial class PrepWindow : Form
                             micStatus.Text = signal ? "Input detected" : "No signal yet";
                         });
                     },
-                    testOnly ? null : wav => audio.Writer.TryWrite(wav), session.Token);
+                    testOnly || useLive ? null : wav => audio.Writer.TryWrite(wav), session.Token,
+                    useLive ? (pcm, rate, channels) => audio.Writer.TryWrite(LiveTranscriber.ToMono24k(pcm, rate, channels)) : null);
             }
             finally { audio.Writer.TryComplete(); }
         });
         try
         {
-            long nextRequestAt = 0;
-            await foreach (byte[] wav in audio.Reader.ReadAllAsync(lifetime.Token))
+            if (useLive)
             {
-                long wait = nextRequestAt - Environment.TickCount64;
-                if (wait > 0) await Task.Delay(TimeSpan.FromMilliseconds(wait), lifetime.Token);
-                transcriptionStatus.Text = "Transcribing audio";
-                string line = await api.TranscribeAsync(currentKey, wav, lifetime.Token,
-                    delay => transcriptionStatus.Text = $"OpenAI rate limit. Retrying in {Math.Ceiling(delay.TotalSeconds):0}s",
-                    session.Token);
-                nextRequestAt = Environment.TickCount64 + 3000;
-                transcriptionStatus.Text = line.Length > 0 ? "Transcript received" : "No speech recognized";
-                if (line.Length > 0)
-                {
-                    string text = transcript.Text + (transcript.TextLength == 0 ? "" : Environment.NewLine) + line;
-                    transcript.Text = text.Length > 15_000 ? text[^15_000..] : text;
-                    transcript.SelectionStart = transcript.TextLength;
-                    transcript.ScrollToCaret();
-                }
+                if (await Task.WhenAny(micReady.Task, producer) == producer) await producer;
+                if (!session.IsCancellationRequested)
+                    await new LiveTranscriber().RunAsync(currentKey, audio.Reader, line =>
+                    {
+                        Volatile.Write(ref latestLiveTranscript, JoinTranscript(transcriptBeforeRecording, line));
+                        Post(() =>
+                        {
+                            string? live = Volatile.Read(ref latestLiveTranscript);
+                            if (ReferenceEquals(recording, session) && live is not null)
+                                ShowTranscript(live);
+                        });
+                    }, () => Post(() => transcriptionStatus.Text = "Live transcription"), lifetime.Token, session.Token);
+                transcriptionStatus.Text = "Live transcription stopped";
             }
+            else await ReadEconomyTranscriptAsync(audio.Reader, currentKey, session.Token);
             await producer;
             if (testOnly)
             {
@@ -380,8 +406,9 @@ internal sealed partial class PrepWindow : Form
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
         catch (OperationCanceledException) when (session.IsCancellationRequested)
         {
-            transcriptionStatus.Text = "Stopped during API cooldown";
-            message.Text = "Some queued audio could not be transcribed before you stopped.";
+            transcriptionStatus.Text = useLive ? "Live transcription stopped" : "Stopped during API cooldown";
+            message.Text = useLive ? "The live session stopped before all audio could be finalized."
+                : "Some queued audio could not be transcribed before you stopped.";
         }
         catch (Exception error)
         {
@@ -399,20 +426,54 @@ internal sealed partial class PrepWindow : Form
             recording = null;
             if (!IsDisposed)
             {
+                string? live = Interlocked.Exchange(ref latestLiveTranscript, null);
+                if (live is not null) ShowTranscript(live);
                 micStatus.Text = "Mic off";
                 latestInputLevel = 0;
                 inputLevel.SetLevel(0);
                 stop.Enabled = false;
-                start.Enabled = devices.Enabled = refreshMic.Enabled = testMic.Enabled = true;
+                start.Enabled = devices.Enabled = refreshMic.Enabled = testMic.Enabled = economy.Enabled = true;
             }
         }
+    }
+
+    private async Task ReadEconomyTranscriptAsync(ChannelReader<byte[]> audio, string currentKey, CancellationToken stopToken)
+    {
+        long nextRequestAt = 0;
+        await foreach (byte[] wav in audio.ReadAllAsync(lifetime.Token))
+        {
+            long wait = nextRequestAt - Environment.TickCount64;
+            if (wait > 0) await Task.Delay(TimeSpan.FromMilliseconds(wait), lifetime.Token);
+            transcriptionStatus.Text = "Transcribing audio";
+            string line = await api.TranscribeAsync(currentKey, wav, lifetime.Token,
+                delay => transcriptionStatus.Text = $"OpenAI rate limit. Retrying in {Math.Ceiling(delay.TotalSeconds):0}s",
+                stopToken);
+            nextRequestAt = Environment.TickCount64 + 3000;
+            transcriptionStatus.Text = line.Length > 0 ? "Transcript received" : "No speech recognized";
+            if (line.Length > 0) ShowTranscript(JoinTranscript(transcript.Text, line));
+        }
+    }
+
+    private static string JoinTranscript(string previous, string next)
+    {
+        if (next.Length == 0) return previous;
+        string text = previous.Length == 0 ? next : previous + Environment.NewLine + next;
+        return text.Length > 15_000 ? text[^15_000..] : text;
+    }
+
+    private void ShowTranscript(string text)
+    {
+        if (transcript.Text == text) return;
+        transcript.Text = text;
+        transcript.SelectionStart = transcript.TextLength;
+        transcript.ScrollToCaret();
     }
 
     private async Task GenerateAsync()
     {
         if (answer is not null || !TryKey(out string currentKey)) return;
         string prompt = question.Text.Trim();
-        string recent = transcript.Text.Trim();
+        string recent = (Volatile.Read(ref latestLiveTranscript) ?? transcript.Text).Trim();
         if (recent.Length > 4000) recent = recent[^4000..];
         var image = screenshot;
         if (prompt.Length == 0 && recent.Length == 0 && image is null)
@@ -502,9 +563,13 @@ internal sealed partial class PrepWindow : Form
         catch (InvalidOperationException) { /* The window closed while recording stopped. */ }
     }
 
-    private static string Failure(Exception error) => error is InvalidOperationException or HttpRequestException
-        ? error is HttpRequestException ? "Could not reach OpenAI. Check the network and try again." : error.Message
-        : error is OperationCanceledException ? "The request timed out." : "The operation failed. Try again.";
+    private static string Failure(Exception error) => error switch
+    {
+        InvalidOperationException => error.Message,
+        HttpRequestException or System.Net.WebSockets.WebSocketException => "Could not reach OpenAI. Check the network and try again.",
+        OperationCanceledException => "The request timed out.",
+        _ => "The operation failed. Try again."
+    };
 
     private static string Limit(string value, int maximum) => value.Length > maximum ? value[..maximum] : value;
 }

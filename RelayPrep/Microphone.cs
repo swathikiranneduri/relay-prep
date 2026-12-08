@@ -29,10 +29,10 @@ internal static class Microphone
     }
 
     internal static void Record(uint device, Action started, Action<int> onLevel,
-        Action<byte[]>? onChunk, CancellationToken token)
+        Action<byte[]>? onChunk, CancellationToken token, Action<byte[], int, int>? onFrame = null)
     {
         using var audioReady = new AutoResetEvent(false);
-        var (handle, sampleRate, channels) = Open(device, audioReady.SafeWaitHandle.DangerousGetHandle());
+        var (handle, sampleRate, channels) = Open(device, audioReady.SafeWaitHandle.DangerousGetHandle(), onFrame is not null);
         WaitHandle[] wake = [audioReady, token.WaitHandle];
         int bytesPerSecond = sampleRate * channels * 2;
         var buffers = new List<AudioBuffer>();
@@ -88,10 +88,13 @@ internal static class Microphone
         void Append(Header header)
         {
             if (header.BytesRecorded == 0) return;
-            var pcm = new byte[header.BytesRecorded];
+            int length = (int)header.BytesRecorded / (channels * 2) * (channels * 2);
+            if (length == 0) return;
+            var pcm = new byte[length];
             Marshal.Copy(header.Data, pcm, 0, pcm.Length);
             int bufferPeak = Peak(pcm);
             onLevel(bufferPeak);
+            onFrame?.Invoke(pcm, sampleRate, channels);
             if (onChunk is null) return;
             peak = Math.Max(peak, bufferPeak);
             pending.Write(pcm);
@@ -106,11 +109,11 @@ internal static class Microphone
         }
     }
 
-    private static (IntPtr Handle, int SampleRate, int Channels) Open(uint device, IntPtr signal)
+    private static (IntPtr Handle, int SampleRate, int Channels) Open(uint device, IntPtr signal, bool live)
     {
         foreach (int channels in new[] { 1, 2 })
         {
-            foreach (int rate in SampleRates)
+            foreach (int rate in live ? new[] { 24000, 48000, 44100, 16000, 32000 } : SampleRates)
             {
                 var format = new Format { Tag = 1, Channels = (ushort)channels, SamplesPerSecond = (uint)rate,
                     AverageBytesPerSecond = (uint)(rate * channels * 2), BlockAlign = (ushort)(channels * 2), BitsPerSample = 16 };

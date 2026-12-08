@@ -1,7 +1,9 @@
 using System.Buffers.Binary;
 using System.Net;
+using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
+using System.Threading.Channels;
 using RelayPrep;
 
 internal static class Checks
@@ -19,6 +21,7 @@ internal static class Checks
             CheckAppearance();
         }
         CheckTransportAsync().GetAwaiter().GetResult();
+        CheckLiveAsync().GetAwaiter().GetResult();
     }
 
     private static void CheckMonitorMoves()
@@ -249,6 +252,111 @@ internal static class Checks
             Require(requestedDelay == TimeSpan.FromSeconds(30) && handler.TranscriptionCount == originalCount + 1,
                 "Transcription honors Retry-After and Stop cancels a pending retry.");
         }
+    }
+
+    private static async Task CheckLiveAsync()
+    {
+        byte[] stereo = new byte[4800 * 4];
+        for (int index = 0; index < stereo.Length; index += 4)
+        {
+            BinaryPrimitives.WriteInt16LittleEndian(stereo.AsSpan(index), 4000);
+            BinaryPrimitives.WriteInt16LittleEndian(stereo.AsSpan(index + 2), 2000);
+        }
+        byte[] mono = LiveTranscriber.ToMono24k(stereo, 48000, 2);
+        Require(mono.Length == 2400 * 2 && BinaryPrimitives.ReadInt16LittleEndian(mono) == 3000,
+            "Live input converts 48 kHz stereo to 24 kHz mono.");
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var socket = new FakeRealtime();
+        await LiveTranscriber.ConfigureAsync(socket, timeout.Token);
+        var audio = Channel.CreateUnbounded<byte[]>();
+        var partial = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        string shown = "";
+        var streaming = LiveTranscriber.StreamAsync(socket, audio.Reader, text =>
+        {
+            shown = text;
+            if (text == "How did") partial.TrySetResult();
+        }, timeout.Token);
+        await audio.Writer.WriteAsync(mono, timeout.Token);
+        await partial.Task.WaitAsync(timeout.Token);
+        Require(!socket.Committed, "A partial transcript is displayed before the audio turn is committed.");
+        audio.Writer.Complete();
+        await streaming;
+        Require(socket.Committed && shown == "How did you migrate the VPC?",
+            "Stopping commits the final audio and replaces its partial transcript.");
+
+        using var merged = new LiveTranscript();
+        Apply("""{"type":"input_audio_buffer.committed","item_id":"a","previous_item_id":null}""");
+        Apply("""{"type":"input_audio_buffer.committed","item_id":"b","previous_item_id":"a"}""");
+        Apply("""{"type":"conversation.item.input_audio_transcription.completed","item_id":"b","transcript":"second"}""");
+        Apply("""{"type":"conversation.item.input_audio_transcription.completed","item_id":"a","transcript":"first"}""");
+        Require(merged.Text == "first" + Environment.NewLine + "second",
+            "Out-of-order completions keep the conversation in speech order.");
+
+        void Apply(string payload)
+        {
+            using var json = JsonDocument.Parse(payload);
+            merged.Apply(json.RootElement);
+        }
+    }
+
+    private sealed class FakeRealtime : WebSocket
+    {
+        private readonly Channel<byte[]> events = Channel.CreateUnbounded<byte[]>();
+        private byte[]? pending;
+        private int offset;
+        internal bool Committed { get; private set; }
+        public override WebSocketState State => WebSocketState.Open;
+        public override WebSocketCloseStatus? CloseStatus => null;
+        public override string? CloseStatusDescription => null;
+        public override string? SubProtocol => null;
+
+        public override ValueTask SendAsync(ReadOnlyMemory<byte> buffer, WebSocketMessageType messageType, bool endOfMessage,
+            CancellationToken cancellationToken = default)
+        {
+            using var message = JsonDocument.Parse(buffer);
+            JsonElement payload = message.RootElement;
+            switch (payload.GetProperty("type").GetString())
+            {
+                case "session.update":
+                    JsonElement input = payload.GetProperty("session").GetProperty("audio").GetProperty("input");
+                    Require(input.GetProperty("transcription").GetProperty("model").GetString() == "gpt-live-transcribe" &&
+                        input.GetProperty("format").GetProperty("rate").GetInt32() == 24_000 &&
+                        input.GetProperty("turn_detection").ValueKind == JsonValueKind.Null,
+                        "Realtime opens a 24 kHz live transcription session with manual commits.");
+                    Emit("""{"type":"session.updated"}""");
+                    break;
+                case "input_audio_buffer.append":
+                    Emit("""{"type":"conversation.item.input_audio_transcription.delta","item_id":"one","delta":"How did"}""");
+                    break;
+                case "input_audio_buffer.commit":
+                    Committed = true;
+                    Emit("""{"type":"input_audio_buffer.committed","item_id":"one","previous_item_id":null}""");
+                    Emit("""{"type":"conversation.item.input_audio_transcription.completed","item_id":"one","transcript":"How did you migrate the VPC?"}""");
+                    break;
+            }
+            return ValueTask.CompletedTask;
+        }
+
+        public override async ValueTask<ValueWebSocketReceiveResult> ReceiveAsync(Memory<byte> buffer,
+            CancellationToken cancellationToken = default)
+        {
+            pending ??= await events.Reader.ReadAsync(cancellationToken);
+            int length = Math.Min(17, pending.Length - offset);
+            pending.AsSpan(offset, length).CopyTo(buffer.Span);
+            offset += length;
+            bool end = offset == pending.Length;
+            if (end) { pending = null; offset = 0; }
+            return new ValueWebSocketReceiveResult(length, WebSocketMessageType.Text, end);
+        }
+
+        private void Emit(string text) => events.Writer.TryWrite(Encoding.UTF8.GetBytes(text));
+        public override void Abort() => events.Writer.TryComplete();
+        public override void Dispose() => Abort();
+        public override Task CloseAsync(WebSocketCloseStatus closeStatus, string? statusDescription, CancellationToken cancellationToken) => Task.CompletedTask;
+        public override Task CloseOutputAsync(WebSocketCloseStatus closeStatus, string? statusDescription, CancellationToken cancellationToken) => Task.CompletedTask;
+        public override Task<WebSocketReceiveResult> ReceiveAsync(ArraySegment<byte> buffer, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public override Task SendAsync(ArraySegment<byte> buffer, WebSocketMessageType messageType, bool endOfMessage, CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 
     private static void Require(bool success, string description)

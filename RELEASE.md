@@ -1,4 +1,4 @@
-Run **RelayPrep-Setup-win-x64.exe** to install Relay Prep 0.4.2 for your Windows account. This installer is unsigned.
+Run **RelayPrep-Setup-win-x64.exe** to install Relay Prep 0.5.0 for your Windows account. This installer is unsigned.
 
 The app includes a microphone picker, rolling transcription, Ctrl+Enter, brief and STAR answers, context tabs, and screenshot previews. Add an OpenAI Platform key in Settings to use the live API.
 
@@ -8,4 +8,4 @@ Relay Prep opens directly to a single workspace, with the transcript on the left
 
 Refresh the Windows input list and use **Test mic** to check the selected device without an API key or an upload. The input meter and transcription status report audio capture and OpenAI requests independently. Recording now tries additional PCM formats when an input rejects the preferred format.
 
-Transcription now groups live audio into six-second segments. Temporary rate limits pause requests while the microphone keeps capturing. Relay Prep follows the server's retry timing, keeps up to about one minute of queued audio, and reports if older audio is skipped. The window and its panels use buffered painting to reduce flicker during monitor moves.
+Live transcription uses one Realtime connection and shows partial text as OpenAI returns it. Ctrl+Enter can use partial text immediately. Answers stream with the existing low-latency model and begin directly with the answer. Settings retains an optional Economy transcription mode with six-second chunks.
