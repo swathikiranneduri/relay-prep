@@ -186,12 +186,14 @@ internal sealed partial class PrepWindow
 
     private static Panel Card() => new WorkspaceCard
     {
-        Dock = DockStyle.Fill, BackColor = Color.Transparent, Padding = new Padding(15),
+        Dock = DockStyle.Fill, BackColor = Background, Padding = new Padding(15),
         Margin = Padding.Empty
     };
 
     private sealed class WorkspaceCard : Panel
     {
+        internal WorkspaceCard() => DoubleBuffered = true;
+
         protected override void OnPaintBackground(PaintEventArgs e)
         {
             base.OnPaintBackground(e);

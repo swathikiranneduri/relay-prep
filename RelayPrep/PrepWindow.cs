@@ -42,6 +42,8 @@ internal sealed partial class PrepWindow : Form
     private string? key;
     private bool hotkey;
     private bool transparent;
+    private bool movingOrSizing;
+    private int latestInputLevel;
     private static readonly string AppearancePath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RelayPrep", "appearance");
 
@@ -53,6 +55,7 @@ internal sealed partial class PrepWindow : Form
         Text = "Relay Prep";
         Icon = SystemIcons.Application;
         FormBorderStyle = FormBorderStyle.Sizable;
+        DoubleBuffered = true;
         BackColor = Background;
         ForeColor = Ink;
         Font = new Font("Segoe UI", 10);
@@ -148,10 +151,29 @@ internal sealed partial class PrepWindow : Form
     private void ApplyAppearance()
     {
         bool protectedWindow = WindowsFeatures.ApplyAppearance(this, transparent && !SystemInformation.HighContrast, .89);
+        ShowCaptureStatus(protectedWindow);
+        appearance.Text = Opacity < 1 ? "Transparent" : "Dark";
+    }
+
+    private void ShowCaptureStatus(bool protectedWindow)
+    {
         captureStatus.Text = protectedWindow ? "Capture exclusion on" : "Capture exclusion unavailable";
         captureStatus.ForeColor = protectedWindow ? Active : Ink;
         capture.Enabled = protectedWindow;
-        appearance.Text = Opacity < 1 ? "Transparent" : "Dark";
+    }
+
+    protected override void OnResizeBegin(EventArgs e)
+    {
+        movingOrSizing = true;
+        base.OnResizeBegin(e);
+    }
+
+    protected override void OnResizeEnd(EventArgs e)
+    {
+        base.OnResizeEnd(e);
+        movingOrSizing = false;
+        inputLevel.SetLevel(latestInputLevel);
+        if (!WindowsFeatures.IsProtected(Handle)) ShowCaptureStatus(WindowsFeatures.Protect(Handle));
     }
 
     protected override void OnHandleDestroyed(EventArgs e)
@@ -292,7 +314,13 @@ internal sealed partial class PrepWindow : Form
         transcriptionStatus.Text = testOnly ? "Local mic test" : "Waiting for audio";
         message.Text = testOnly ? "Speak normally for a few seconds. This test stays on your PC." : "";
         int largestPeak = 0;
-        var audio = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(5) { FullMode = BoundedChannelFullMode.DropOldest });
+        int skippedChunks = 0;
+        var audio = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(10) { FullMode = BoundedChannelFullMode.DropOldest },
+            _ =>
+            {
+                int skippedSeconds = Interlocked.Increment(ref skippedChunks) * Microphone.TranscriptionChunkSeconds;
+                Post(() => message.Text = $"OpenAI is behind. About {skippedSeconds}s of older audio was skipped.");
+            });
         Task producer = Task.Run(() =>
         {
             try
@@ -306,7 +334,8 @@ internal sealed partial class PrepWindow : Form
                         Post(() =>
                         {
                             if (session.IsCancellationRequested) return;
-                            inputLevel.SetLevel(peak == 0 ? 0 : Math.Clamp((int)((20 * Math.Log10(peak / 32768.0) + 65) / .65), 0, 100));
+                            latestInputLevel = peak == 0 ? 0 : Math.Clamp((int)((20 * Math.Log10(peak / 32768.0) + 65) / .65), 0, 100);
+                            if (!movingOrSizing) inputLevel.SetLevel(latestInputLevel);
                             micStatus.Text = signal ? "Input detected" : "No signal yet";
                         });
                     },
@@ -316,11 +345,16 @@ internal sealed partial class PrepWindow : Form
         });
         try
         {
+            long nextRequestAt = 0;
             await foreach (byte[] wav in audio.Reader.ReadAllAsync(lifetime.Token))
             {
+                long wait = nextRequestAt - Environment.TickCount64;
+                if (wait > 0) await Task.Delay(TimeSpan.FromMilliseconds(wait), lifetime.Token);
                 transcriptionStatus.Text = "Transcribing audio";
                 string line = await api.TranscribeAsync(currentKey, wav, lifetime.Token,
-                    () => transcriptionStatus.Text = "API busy. Retrying audio");
+                    delay => transcriptionStatus.Text = $"OpenAI rate limit. Retrying in {Math.Ceiling(delay.TotalSeconds):0}s",
+                    session.Token);
+                nextRequestAt = Environment.TickCount64 + 3000;
                 transcriptionStatus.Text = line.Length > 0 ? "Transcript received" : "No speech recognized";
                 if (line.Length > 0)
                 {
@@ -344,6 +378,11 @@ internal sealed partial class PrepWindow : Form
             }
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (session.IsCancellationRequested)
+        {
+            transcriptionStatus.Text = "Stopped during API cooldown";
+            message.Text = "Some queued audio could not be transcribed before you stopped.";
+        }
         catch (Exception error)
         {
             if (!IsDisposed)
@@ -361,6 +400,7 @@ internal sealed partial class PrepWindow : Form
             if (!IsDisposed)
             {
                 micStatus.Text = "Mic off";
+                latestInputLevel = 0;
                 inputLevel.SetLevel(0);
                 stop.Enabled = false;
                 start.Enabled = devices.Enabled = refreshMic.Enabled = testMic.Enabled = true;

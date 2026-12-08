@@ -19,7 +19,8 @@ internal sealed class PlatformClient(HttpClient http)
 {
     private const string Api = "https://api.openai.com/v1/";
 
-    internal async Task<string> TranscribeAsync(string key, byte[] wav, CancellationToken token, Action? retrying = null)
+    internal async Task<string> TranscribeAsync(string key, byte[] wav, CancellationToken token,
+        Action<TimeSpan>? retrying = null, CancellationToken? retryCancellation = null)
     {
         for (int attempt = 0; ; attempt++)
         {
@@ -37,12 +38,15 @@ internal sealed class PlatformClient(HttpClient http)
                 using var json = JsonDocument.Parse(await response.Content.ReadAsStreamAsync(token));
                 return json.RootElement.GetProperty("text").GetString()?.Trim() ?? "";
             }
-            catch (PlatformLimitException error) when (error.IsTemporary && attempt < 2 &&
-                (error.RetryAfter is null || error.RetryAfter <= TimeSpan.FromSeconds(15)))
+            catch (PlatformLimitException error) when (error.IsTemporary)
             {
-                retrying?.Invoke();
-                var delay = error.RetryAfter ?? TimeSpan.FromMilliseconds(1000 * (1 << attempt) + Random.Shared.Next(250));
-                await Task.Delay(delay < TimeSpan.Zero ? TimeSpan.Zero : delay, token);
+                var delay = error.RetryAfter ?? TimeSpan.FromMilliseconds(4000 * (1 << Math.Min(attempt, 4)) + Random.Shared.Next(1000));
+                if (delay > TimeSpan.FromDays(1)) throw;
+                delay = delay < TimeSpan.FromSeconds(1) ? TimeSpan.FromSeconds(1) : delay;
+                CancellationToken waitToken = retryCancellation ?? token;
+                waitToken.ThrowIfCancellationRequested();
+                retrying?.Invoke(delay);
+                await Task.Delay(delay, waitToken);
             }
         }
     }
@@ -144,7 +148,8 @@ internal sealed class PlatformClient(HttpClient http)
             return new("OpenAI API quota is unavailable. Check credits and spending limits in Platform billing.",
                 "API quota unavailable", isTemporary: false);
 
-        if (code is "rate_limit_exceeded" or "slow_down" || type is "rate_limit_error" or "rate_limit_exceeded")
+        if (code is "rate_limit_exceeded" or "slow_down" || type is "rate_limit_error" or "rate_limit_exceeded" ||
+            (code is null && response.Headers.RetryAfter is not null))
         {
             RetryConditionHeaderValue? retry = response.Headers.RetryAfter;
             TimeSpan? delay = retry?.Delta ?? (retry?.Date - DateTimeOffset.UtcNow);

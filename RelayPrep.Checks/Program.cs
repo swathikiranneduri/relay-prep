@@ -13,11 +13,39 @@ internal static class Checks
         {
             Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
             if (args.Contains("--probe-device")) CheckNativeInput();
+            if (args.Contains("--monitor-test")) CheckMonitorMoves();
             int preview = Array.IndexOf(args, "--layout-preview");
             CheckWindow(preview >= 0 ? args[preview + 1] : null);
             CheckAppearance();
         }
         CheckTransportAsync().GetAwaiter().GetResult();
+    }
+
+    private static void CheckMonitorMoves()
+    {
+        Screen[] screens = Screen.AllScreens;
+        Require(screens.Length >= 2, "At least two monitors are available.");
+        foreach (bool transparent in new[] { false, true })
+        {
+            using var window = new PrepWindow(startTransparent: transparent);
+            window.Show();
+            var visitedDpis = new HashSet<int>();
+            for (int pass = 0; pass < 3; pass++)
+            {
+                foreach (Screen screen in screens)
+                {
+                    Rectangle area = screen.WorkingArea;
+                    window.Location = new Point(area.Left + Math.Max(0, (area.Width - window.Width) / 2),
+                        area.Top + Math.Max(0, (area.Height - window.Height) / 2));
+                    Application.DoEvents();
+                    visitedDpis.Add(window.DeviceDpi);
+                    Console.WriteLine($"{(transparent ? "Transparent" : "Dark")} moved to {screen.DeviceName}: DPI {window.DeviceDpi}, size {window.Size}, minimum {window.MinimumSize}, work area {area.Size}.");
+                    Require(Screen.FromHandle(window.Handle).DeviceName == screen.DeviceName &&
+                        WindowsFeatures.IsProtected(window.Handle), "Monitor move preserves capture exclusion.");
+                }
+            }
+            Require(visitedDpis.Count > 1, "The monitor test crossed different DPI scales.");
+        }
     }
 
     private static void CheckWindow(string? previewPath)
@@ -196,22 +224,30 @@ internal static class Checks
 
         originalCount = handler.TranscriptionCount;
         handler.Limits.Enqueue(("rate_limit_exceeded", 0));
+        handler.Limits.Enqueue(("rate_limit_exceeded", 0));
+        handler.Limits.Enqueue(("rate_limit_exceeded", 0));
         int retryNotifications = 0;
-        string recovered = await api.TranscribeAsync("sk-test-synthetic", wave, default, () => retryNotifications++);
-        Require(recovered == transcript && handler.TranscriptionCount == originalCount + 2 && retryNotifications == 1,
-            "Temporary throttling retries the same audio chunk and reports the retry.");
+        string recovered = await api.TranscribeAsync("sk-test-synthetic", wave, default, _ => retryNotifications++);
+        Require(recovered == transcript && handler.TranscriptionCount == originalCount + 4 && retryNotifications == 3,
+            "Transcription resumes after more than two throttled requests.");
 
         originalCount = handler.TranscriptionCount;
         handler.Limits.Enqueue(("slow_down", 30));
+        using var stopRecording = new CancellationTokenSource();
+        TimeSpan requestedDelay = TimeSpan.Zero;
         try
         {
-            await api.TranscribeAsync("sk-test-synthetic", wave, default);
-            throw new Exception("A long Retry-After was ignored.");
+            await api.TranscribeAsync("sk-test-synthetic", wave, default, delay =>
+            {
+                requestedDelay = delay;
+                stopRecording.Cancel();
+            }, stopRecording.Token);
+            throw new Exception("Stopping the mic did not cancel the cooldown.");
         }
-        catch (PlatformLimitException error)
+        catch (OperationCanceledException) when (stopRecording.IsCancellationRequested)
         {
-            Require(error.IsTemporary && handler.TranscriptionCount == originalCount + 1,
-                "A long Retry-After does not trigger an early retry.");
+            Require(requestedDelay == TimeSpan.FromSeconds(30) && handler.TranscriptionCount == originalCount + 1,
+                "Transcription honors Retry-After and Stop cancels a pending retry.");
         }
     }
 

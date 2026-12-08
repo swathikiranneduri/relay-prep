@@ -10,6 +10,7 @@ internal sealed record MicrophoneDevice(uint Id, string Name)
 internal static class Microphone
 {
     internal const int SignalThreshold = 12;
+    internal const int TranscriptionChunkSeconds = 6;
     private const uint Done = 1;
     private const uint CallbackEvent = 0x00050000;
     private const uint BadFormat = 32;
@@ -66,7 +67,7 @@ internal static class Microphone
                 lastBuffer = Environment.TickCount64;
                 Check(waveInAddBuffer(handle, buffer.Pointer, HeaderSize));
                 nextBuffer = (nextBuffer + 1) % buffers.Count;
-                if (pending.Length >= bytesPerSecond * 2) Emit();
+                if (pending.Length >= bytesPerSecond * TranscriptionChunkSeconds) Emit();
             }
             Check(waveInReset(handle));
             for (int offset = 0; offset < buffers.Count; offset++)
