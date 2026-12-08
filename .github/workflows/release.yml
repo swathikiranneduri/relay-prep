@@ -39,7 +39,7 @@ jobs:
           if ($installed.ExitCode -ne 0) { throw 'Installer returned an error.' }
           $versionFile = Join-Path $env:RUNNER_TEMP 'relay-prep-installed-version.txt'
           $app = Start-Process (Join-Path $target 'RelayPrep.exe') -ArgumentList ('--version-file "{0}"' -f $versionFile) -Wait -PassThru
-          if ($app.ExitCode -ne 0 -or (Get-Content $versionFile -Raw) -ne '0.4.0') { throw 'Installed app failed to start.' }
+          if ($app.ExitCode -ne 0 -or (Get-Content $versionFile -Raw) -ne '0.4.1') { throw 'Installed app failed to start.' }
           $uninstall = Start-Process (Join-Path $target 'unins000.exe') -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
           if ($uninstall.ExitCode -ne 0 -or (Test-Path (Join-Path $target 'RelayPrep.exe'))) { throw 'Uninstall test failed.' }
           (Get-FileHash $installer -Algorithm SHA256).Hash.ToLowerInvariant() + '  RelayPrep-Setup-win-x64.exe' | Set-Content 'dist\SHA256SUMS.txt'
@@ -47,4 +47,4 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create v0.4.0 dist/RelayPrep-Setup-win-x64.exe dist/SHA256SUMS.txt --target $env:GITHUB_SHA --title 'Relay Prep 0.4.0' --notes-file RELEASE.md
+        run: gh release create v0.4.1 dist/RelayPrep-Setup-win-x64.exe dist/SHA256SUMS.txt --target $env:GITHUB_SHA --title 'Relay Prep 0.4.1' --notes-file RELEASE.md

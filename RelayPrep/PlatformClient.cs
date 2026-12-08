@@ -7,23 +7,44 @@ namespace RelayPrep;
 
 internal sealed record AnswerInput(string Question, string Transcript, string Resume, string Job, string Notes, bool Star, byte[]? Screenshot);
 
+internal sealed class PlatformLimitException(string message, string status, bool isTemporary, TimeSpan? retryAfter = null)
+    : InvalidOperationException(message)
+{
+    internal string Status { get; } = status;
+    internal bool IsTemporary { get; } = isTemporary;
+    internal TimeSpan? RetryAfter { get; } = retryAfter;
+}
+
 internal sealed class PlatformClient(HttpClient http)
 {
     private const string Api = "https://api.openai.com/v1/";
 
-    internal async Task<string> TranscribeAsync(string key, byte[] wav, CancellationToken token)
+    internal async Task<string> TranscribeAsync(string key, byte[] wav, CancellationToken token, Action? retrying = null)
     {
-        using var body = new MultipartFormDataContent();
-        body.Add(new StringContent("gpt-transcribe"), "model");
-        body.Add(new StringContent("json"), "response_format");
-        using var file = new ByteArrayContent(wav);
-        file.Headers.ContentType = new("audio/wav");
-        body.Add(file, "file", "microphone.wav");
-        using var request = Request("audio/transcriptions", key, body);
-        using var response = await http.SendAsync(request, token);
-        Verify(response);
-        using var json = JsonDocument.Parse(await response.Content.ReadAsStreamAsync(token));
-        return json.RootElement.GetProperty("text").GetString()?.Trim() ?? "";
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                using var body = new MultipartFormDataContent();
+                body.Add(new StringContent("gpt-transcribe"), "model");
+                body.Add(new StringContent("json"), "response_format");
+                var file = new ByteArrayContent(wav);
+                file.Headers.ContentType = new("audio/wav");
+                body.Add(file, "file", "microphone.wav");
+                using var request = Request("audio/transcriptions", key, body);
+                using var response = await http.SendAsync(request, token);
+                await VerifyAsync(response, token);
+                using var json = JsonDocument.Parse(await response.Content.ReadAsStreamAsync(token));
+                return json.RootElement.GetProperty("text").GetString()?.Trim() ?? "";
+            }
+            catch (PlatformLimitException error) when (error.IsTemporary && attempt < 2 &&
+                (error.RetryAfter is null || error.RetryAfter <= TimeSpan.FromSeconds(15)))
+            {
+                retrying?.Invoke();
+                var delay = error.RetryAfter ?? TimeSpan.FromMilliseconds(1000 * (1 << attempt) + Random.Shared.Next(250));
+                await Task.Delay(delay < TimeSpan.Zero ? TimeSpan.Zero : delay, token);
+            }
+        }
     }
 
     internal async Task AnswerAsync(string key, AnswerInput input, Action<string> delta, CancellationToken token)
@@ -53,7 +74,7 @@ internal sealed class PlatformClient(HttpClient http)
             input = new[] { new { role = "user", content } }
         }));
         using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
-        Verify(response);
+        await VerifyAsync(response, token);
         using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(token));
         while (await reader.ReadLineAsync(token) is { } line)
         {
@@ -86,17 +107,55 @@ internal sealed class PlatformClient(HttpClient http)
         return request;
     }
 
-    private static void Verify(HttpResponseMessage response)
+    private static async Task VerifyAsync(HttpResponseMessage response, CancellationToken token)
     {
         if (response.IsSuccessStatusCode) return;
+        if (response.StatusCode == HttpStatusCode.TooManyRequests)
+            throw await ReadLimitAsync(response, token);
         string message = response.StatusCode switch
         {
             HttpStatusCode.Unauthorized => "OpenAI rejected the API key. Check it in Settings.",
-            HttpStatusCode.TooManyRequests => "OpenAI hit a rate or quota limit. Check your Platform usage and billing.",
             HttpStatusCode.Forbidden or HttpStatusCode.NotFound => "The API project could not access the OpenAI model or endpoint.",
             HttpStatusCode.BadRequest => "OpenAI rejected the request. Check that the selected API project has model access.",
             _ => $"OpenAI returned HTTP {(int)response.StatusCode}."
         };
         throw new InvalidOperationException(message);
+    }
+
+    private static async Task<PlatformLimitException> ReadLimitAsync(HttpResponseMessage response, CancellationToken token)
+    {
+        string? code = null;
+        string? type = null;
+        try
+        {
+            using var body = JsonDocument.Parse(await response.Content.ReadAsStreamAsync(token));
+            if (body.RootElement.ValueKind == JsonValueKind.Object &&
+                body.RootElement.TryGetProperty("error", out JsonElement error) && error.ValueKind == JsonValueKind.Object)
+            {
+                if (error.TryGetProperty("code", out JsonElement value) && value.ValueKind == JsonValueKind.String)
+                    code = value.GetString();
+                if (error.TryGetProperty("type", out value) && value.ValueKind == JsonValueKind.String)
+                    type = value.GetString();
+            }
+        }
+        catch (JsonException) { /* Some gateways return a non-JSON 429. */ }
+
+        if (IsQuota(code) || IsQuota(type))
+            return new("OpenAI API quota is unavailable. Check credits and spending limits in Platform billing.",
+                "API quota unavailable", isTemporary: false);
+
+        if (code is "rate_limit_exceeded" or "slow_down" || type is "rate_limit_error" or "rate_limit_exceeded")
+        {
+            RetryConditionHeaderValue? retry = response.Headers.RetryAfter;
+            TimeSpan? delay = retry?.Delta ?? (retry?.Date - DateTimeOffset.UtcNow);
+            return new("OpenAI is throttling requests. Wait briefly before trying again.",
+                "API rate limit", isTemporary: true, delay);
+        }
+        return new("OpenAI returned 429. Check the project's rate limits and Platform billing.",
+            "OpenAI rejected transcription (429)", isTemporary: false);
+
+        static bool IsQuota(string? value) => value is "insufficient_quota" or "billing_hard_limit_reached"
+            or "project_spend_limit_exceeded" or "organization_spend_limit_exceeded"
+            or "organization_usage_limit_exceeded" or "usage_limit_exceeded" or "credit_balance_exhausted";
     }
 }

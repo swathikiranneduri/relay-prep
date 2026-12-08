@@ -180,6 +180,39 @@ internal static class Checks
         }
         catch (InvalidOperationException error) when (error.Message.Contains("before completion")) { }
         Console.WriteLine("PASS: truncated SSE is detected.");
+
+        int originalCount = handler.TranscriptionCount;
+        handler.Limits.Enqueue(("insufficient_quota", 0));
+        try
+        {
+            await api.TranscribeAsync("sk-test-synthetic", wave, default);
+            throw new Exception("Quota exhaustion was reported as success.");
+        }
+        catch (PlatformLimitException error)
+        {
+            Require(!error.IsTemporary && error.Status == "API quota unavailable" &&
+                handler.TranscriptionCount == originalCount + 1, "Quota errors show the billing status without retrying.");
+        }
+
+        originalCount = handler.TranscriptionCount;
+        handler.Limits.Enqueue(("rate_limit_exceeded", 0));
+        int retryNotifications = 0;
+        string recovered = await api.TranscribeAsync("sk-test-synthetic", wave, default, () => retryNotifications++);
+        Require(recovered == transcript && handler.TranscriptionCount == originalCount + 2 && retryNotifications == 1,
+            "Temporary throttling retries the same audio chunk and reports the retry.");
+
+        originalCount = handler.TranscriptionCount;
+        handler.Limits.Enqueue(("slow_down", 30));
+        try
+        {
+            await api.TranscribeAsync("sk-test-synthetic", wave, default);
+            throw new Exception("A long Retry-After was ignored.");
+        }
+        catch (PlatformLimitException error)
+        {
+            Require(error.IsTemporary && handler.TranscriptionCount == originalCount + 1,
+                "A long Retry-After does not trigger an early retry.");
+        }
     }
 
     private static void Require(bool success, string description)
@@ -194,6 +227,7 @@ internal static class Checks
         internal int AnswerCount { get; private set; }
         internal bool LastAnswerHadImage { get; private set; }
         internal bool Interrupt { get; set; }
+        internal Queue<(string Code, int RetryAfter)> Limits { get; } = new();
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
@@ -204,6 +238,15 @@ internal static class Checks
             {
                 TranscriptionCount++;
                 Require(body.Contains("gpt-transcribe") && body.Contains("audio/wav"), "Transcription sends audio and the selected model.");
+                if (Limits.TryDequeue(out var limit))
+                {
+                    var limited = new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+                    {
+                        Content = new StringContent(JsonSerializer.Serialize(new { error = new { code = limit.Code } }))
+                    };
+                    limited.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(limit.RetryAfter));
+                    return limited;
+                }
                 return new(HttpStatusCode.OK) { Content = new StringContent("""{"text":"How did you fix the outage?"}""") };
             }
             AnswerCount++;

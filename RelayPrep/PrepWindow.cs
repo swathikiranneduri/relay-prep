@@ -319,7 +319,8 @@ internal sealed partial class PrepWindow : Form
             await foreach (byte[] wav in audio.Reader.ReadAllAsync(lifetime.Token))
             {
                 transcriptionStatus.Text = "Transcribing audio";
-                string line = await api.TranscribeAsync(currentKey, wav, lifetime.Token);
+                string line = await api.TranscribeAsync(currentKey, wav, lifetime.Token,
+                    () => transcriptionStatus.Text = "API busy. Retrying audio");
                 transcriptionStatus.Text = line.Length > 0 ? "Transcript received" : "No speech recognized";
                 if (line.Length > 0)
                 {
@@ -347,7 +348,8 @@ internal sealed partial class PrepWindow : Form
         {
             if (!IsDisposed)
             {
-                transcriptionStatus.Text = testOnly ? "Mic test failed" : "Transcription stopped";
+                transcriptionStatus.Text = error is PlatformLimitException limit ? limit.Status
+                    : testOnly ? "Mic test failed" : "Transcription stopped";
                 message.Text = Failure(error);
             }
         }
