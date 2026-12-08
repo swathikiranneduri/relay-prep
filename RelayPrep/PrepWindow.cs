@@ -321,7 +321,10 @@ internal sealed class PrepWindow : Form
             message.Text = "Type a question, start the mic, or attach a screenshot.";
             return;
         }
-        var input = new AnswerInput(Limit(prompt, 5000), recent, Limit(resume.Text, 24_000),
+        string requestQuestion = prompt.Length == 0 && image is not null
+            ? "Explain what is shown in the attached screenshot. Use the conversation only when it helps interpret the image."
+            : prompt;
+        var input = new AnswerInput(Limit(requestQuestion, 5000), recent, Limit(resume.Text, 24_000),
             Limit(job.Text, 24_000), Limit(notes.Text, 24_000), star.Checked, image);
         using var session = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         session.CancelAfter(TimeSpan.FromSeconds(90));
@@ -340,8 +343,15 @@ internal sealed class PrepWindow : Form
             await api.AnswerAsync(currentKey, input, delta => chat.AppendText(delta), session.Token);
             message.Text = "Answer ready.";
         }
-        catch (OperationCanceledException) { if (!IsDisposed) message.Text = "Answer stopped."; }
-        catch (Exception error) { if (!IsDisposed) message.Text = Failure(error); }
+        catch (Exception error)
+        {
+            if (!IsDisposed)
+            {
+                message.Text = error is OperationCanceledException ? "Answer stopped." : Failure(error);
+                if (question.TextLength == 0) question.Text = prompt;
+                if (image is not null && screenshot is null) SetScreenshot(image);
+            }
+        }
         finally
         {
             answer = null;

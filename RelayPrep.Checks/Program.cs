@@ -77,13 +77,14 @@ internal static class Checks
             if (request.RequestUri.AbsolutePath == "/v1/audio/transcriptions")
             {
                 TranscriptionCount++;
-                Require(body.Contains("gpt-4o-mini-transcribe") && body.Contains("audio/wav"), "Transcription sends audio and the selected model.");
+                Require(body.Contains("gpt-transcribe") && body.Contains("audio/wav"), "Transcription sends audio and the selected model.");
                 return new(HttpStatusCode.OK) { Content = new StringContent("""{"text":"How did you fix the outage?"}""") };
             }
             AnswerCount++;
             using var document = JsonDocument.Parse(body);
             var json = document.RootElement;
-            Require(request.RequestUri.AbsolutePath == "/v1/responses" && json.GetProperty("stream").GetBoolean() &&
+            Require(request.RequestUri.AbsolutePath == "/v1/responses" && json.GetProperty("model").GetString() == "gpt-6-luna" &&
+                json.GetProperty("stream").GetBoolean() &&
                 !json.GetProperty("store").GetBoolean(), "Responses request enables streaming and disables response storage.");
             var content = json.GetProperty("input")[0].GetProperty("content");
             LastAnswerHadImage = content.GetArrayLength() > 1;

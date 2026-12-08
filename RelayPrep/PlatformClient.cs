@@ -14,7 +14,7 @@ internal sealed class PlatformClient(HttpClient http)
     internal async Task<string> TranscribeAsync(string key, byte[] wav, CancellationToken token)
     {
         using var body = new MultipartFormDataContent();
-        body.Add(new StringContent("gpt-4o-mini-transcribe"), "model");
+        body.Add(new StringContent("gpt-transcribe"), "model");
         using var file = new ByteArrayContent(wav);
         file.Headers.ContentType = new("audio/wav");
         body.Add(file, "file", "microphone.wav");
@@ -40,7 +40,8 @@ internal sealed class PlatformClient(HttpClient http)
             content.Add(new { type = "input_image", image_url = "data:image/png;base64," + Convert.ToBase64String(input.Screenshot), detail = "auto" });
         using var request = Request("responses", key, JsonContent.Create(new
         {
-            model = "gpt-4.1-mini",
+            model = "gpt-6-luna",
+            reasoning = new { effort = "none" },
             stream = true,
             store = false,
             max_output_tokens = 400,

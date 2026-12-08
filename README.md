@@ -29,7 +29,7 @@ HuddleMate's public feature descriptions informed the workflow. Relay Prep uses 
 
 ## API costs
 
-Downloading the installer and hosting the project on GitHub are free. OpenAI charges your Platform project separately for API usage. Relay Prep uses `gpt-4o-mini-transcribe` (listed at about US$0.003 per minute of submitted audio) and `gpt-4.1-mini` for answers and screenshot analysis. Images count as model input. [OpenAI pricing](https://platform.openai.com/pricing/)
+Downloading the installer and hosting the project on GitHub are free. OpenAI charges your Platform project separately for API usage. Relay Prep uses `gpt-transcribe` (listed at about US$0.0045 per minute of submitted audio) and `gpt-6-luna` for answers and screenshot analysis. Images count as model input. [OpenAI pricing](https://platform.openai.com/pricing/)
 
 ## Build and checks
 
