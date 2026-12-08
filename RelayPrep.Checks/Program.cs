@@ -22,6 +22,7 @@ internal static class Checks
         }
         CheckTransportAsync().GetAwaiter().GetResult();
         CheckLiveAsync().GetAwaiter().GetResult();
+        CheckAnswerPages();
     }
 
     private static void CheckMonitorMoves()
@@ -126,10 +127,26 @@ internal static class Checks
         window.BringToFront();
         Application.DoEvents();
         Require(Application.OpenForms.OfType<PrepWindow>().Count() == 1, "Relay Prep uses one workspace window.");
-        Require(WindowsFeatures.IsProtected(window.Handle), "Transparent mode retains capture exclusion.");
+        Require(WindowsFeatures.IsProtected(window.Handle) && !window.ShowInTaskbar,
+            "Transparent mode retains capture exclusion and hides the running taskbar button.");
+        CheckCapturePixel(window, baseline);
+        window.SetOpacityPercent(48);
+        window.SetAppearance(true);
+        Require(Math.Abs(window.Opacity - .48) < .01 && WindowsFeatures.IsProtected(window.Handle),
+            "Opacity adjustment retains capture exclusion.");
         CheckCapturePixel(window, baseline);
         window.SetAppearance(false);
         Require(window.Opacity == 1 && WindowsFeatures.IsProtected(window.Handle), "Dark mode retains capture exclusion.");
+        CheckCapturePixel(window, baseline);
+        window.SetCaptureExcluded(false);
+        window.BringToFront();
+        Require(window.ShowInTaskbar && !WindowsFeatures.IsProtected(window.Handle),
+            "Show in share clears capture exclusion and restores the taskbar button.");
+        CheckCapturePixel(window, baseline, expectExclusion: false);
+        window.SetCaptureExcluded(true);
+        window.BringToFront();
+        Require(!window.ShowInTaskbar && WindowsFeatures.IsProtected(window.Handle),
+            "Excluding again restores capture protection and hides the taskbar button.");
         CheckCapturePixel(window, baseline);
     }
 
@@ -147,10 +164,10 @@ internal static class Checks
         Require(buffers > 0, "Windows delivered audio buffers for the default input. No audio was saved or sent.");
     }
 
-    private static void CheckCapturePixel(Form window, Color expected)
+    private static void CheckCapturePixel(Form window, Color expected, bool expectExclusion = true)
     {
         var point = new Point(window.Left + window.Width / 2, window.Top + window.Height / 2);
-        var capture = WindowsFeatures.CaptureAsync(window.Handle, new Rectangle(point, new Size(1, 1)));
+        var capture = WindowsFeatures.CaptureAsync(window.Handle, new Rectangle(point, new Size(1, 1)), expectExclusion);
         long deadline = Environment.TickCount64 + 5_000;
         while (!capture.IsCompleted && Environment.TickCount64 < deadline)
         {
@@ -161,8 +178,43 @@ internal static class Checks
         using var bytes = new MemoryStream(capture.GetAwaiter().GetResult());
         using var image = new Bitmap(bytes);
         Color captured = image.GetPixel(0, 0);
-        Require(captured.ToArgb() == expected.ToArgb(),
-            $"{window.Text} at {window.Opacity:P0} opacity returns the baseline in local capture (captured #{captured.ToArgb():X8}, expected #{expected.ToArgb():X8}).");
+        Require((captured.ToArgb() == expected.ToArgb()) == expectExclusion,
+            $"{window.Text} at {window.Opacity:P0} opacity matches the expected local capture behavior (captured #{captured.ToArgb():X8}, baseline #{expected.ToArgb():X8}).");
+    }
+
+    private static void CheckAnswerPages()
+    {
+        var pages = new AnswerPages();
+        var first = pages.Add("First");
+        first.Text.Append("One");
+        var second = pages.Add("Second");
+        pages.Move(-1);
+        second.Text.Append("Still streamed to the second page");
+        Require(pages.Current == first && first.Text.ToString() == "One", "Navigating back preserves the earlier answer.");
+        pages.Move(1);
+        Require(pages.Current == second && second.Text.ToString().Contains("Still streamed"), "Navigating forward shows the second answer.");
+        string markup = """
+            Explanation
+            ```python
+            def say_hi():
+                print("Hi")
+            ```
+            ```mermaid
+            flowchart TD
+            A[Start] --> B{Valid?}
+            B -->|Yes| C[Deploy]
+            B -->|No| D[Fix]
+            ```
+            """;
+        AnswerBlock[] blocks = AnswerBlock.Parse(markup).ToArray();
+        Require(blocks.Length == 3 && blocks[1].Language == "python" && blocks[1].Text.Contains("    print"),
+            "Language fences preserve indentation in the code block.");
+        Require(AnswerFlowchart.TryParse(blocks[2].Text, out var diagram) &&
+            diagram!.Describe().Contains("Valid? to Deploy via Yes"),
+            "Flowchart parsing retains decisions and the branch labels.");
+        using var image = diagram!.Draw(Color.Black, Color.DarkSlateGray, Color.White, Color.LightGreen, 1);
+        Require(image.Width >= 360 && image.GetPixel(image.Width / 2, 25).ToArgb() != Color.Black.ToArgb(),
+            "Flowchart draws actual diagram content.");
     }
 
     private static IEnumerable<Control> Descendants(Control parent)
@@ -401,8 +453,10 @@ internal static class Checks
                 !json.GetProperty("store").GetBoolean(), "Responses request enables streaming and disables response storage.");
             var content = json.GetProperty("input")[0].GetProperty("content");
             LastAnswerHadImage = content.GetArrayLength() > 1;
+            string instructions = json.GetProperty("instructions").GetString()!;
             Require(content[0].GetProperty("text").GetString()!.Contains("Documented a safe rollback.") &&
-                json.GetProperty("instructions").GetString()!.Contains("STAR"), "Answer request carries context and STAR instructions.");
+                instructions.Contains("STAR") && instructions.Contains("Follow the user's candidate_notes"),
+                "The request carries STAR and follows custom Notes instructions.");
             if (LastAnswerHadImage)
                 Require(content[1].GetProperty("image_url").GetString() == "data:image/png;base64,AQID", "Answer submission carries the selected image.");
             const string events = """

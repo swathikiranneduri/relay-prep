@@ -22,6 +22,8 @@ internal sealed partial class PrepWindow
     private readonly List<Button> pageButtons = [];
 
     private readonly Button appearance = Button("Dark");
+    private readonly Button sharing = Button("Show in share");
+    private readonly TrackBar opacitySlider = new() { Minimum = 35, Maximum = 95, TickFrequency = 10, Width = 315 };
 
     private void BuildLayout()
     {
@@ -49,7 +51,8 @@ internal sealed partial class PrepWindow
         navigation.Controls.Add(pageActions, 0, 0);
         appearance.AccessibleName = "Switch between Dark and Transparent appearance";
         appearance.Click += (_, _) => ChangeAppearance();
-        navigation.Controls.Add(Flow(appearance), 1, 0);
+        sharing.Click += (_, _) => SetCaptureExcluded(!excludeCapture);
+        navigation.Controls.Add(Flow(sharing, appearance), 1, 0);
         root.Controls.Add(navigation, 0, 1);
         root.Controls.Add(pageHost, 0, 2);
         message.Dock = DockStyle.Fill;
@@ -117,9 +120,9 @@ internal sealed partial class PrepWindow
 
         var right = Card();
         var responding = Grid(1, FixedRow(40), FillRow(), FixedRow(29), FixedRow(58), FixedRow(44), FixedRow(45));
-        responding.Controls.Add(Heading("Answers"), 0, 0);
+        responding.Controls.Add(AnswerHeading(), 0, 0);
         chat.Font = new Font("Segoe UI", 12);
-        responding.Controls.Add(Editor(chat, "Generate an answer from your transcript, a typed question, or a screenshot."), 0, 1);
+        responding.Controls.Add(AnswerBody(), 0, 1);
         responding.Controls.Add(Label("Question (optional)"), 0, 2);
         question.ScrollBars = ScrollBars.None;
         var composer = Grid(2, FillRow());

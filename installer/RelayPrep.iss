@@ -1,4 +1,4 @@
-#define AppVersion "0.5.0"
+#define AppVersion "0.6.0"
 
 [Setup]
 AppId={{43BBD82B-46A5-44FB-BBBC-86F728056711}
@@ -19,6 +19,7 @@ WizardStyle=modern
 Compression=lzma2
 SolidCompression=yes
 UninstallDisplayIcon={app}\RelayPrep.exe
+SetupIconFile=..\RelayPrep\Assets\RelayPrep.ico
 
 [Files]
 Source: "..\dist\publish\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs

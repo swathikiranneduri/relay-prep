@@ -7,7 +7,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <AssemblyName>RelayPrep</AssemblyName>
-    <Version>0.5.0</Version>
+    <ApplicationIcon>Assets\RelayPrep.ico</ApplicationIcon>
+    <Version>0.6.0</Version>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="RelayPrep.Checks" />

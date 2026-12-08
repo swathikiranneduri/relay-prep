@@ -10,6 +10,10 @@ internal static class WindowsFeatures
     internal const int HotkeyId = 1;
     internal const int HotkeyMessage = 0x312;
     private const uint ExcludeFromCapture = 0x11;
+    private const uint NoCaptureAffinity = 0;
+    private const int ImmersiveDarkMode = 20;
+    private const int CaptionColor = 35;
+    private const int CaptionTextColor = 36;
     private static readonly string KeyPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RelayPrep", "platform-key.dpapi");
 
@@ -19,10 +23,12 @@ internal static class WindowsFeatures
     internal static bool IsProtected(IntPtr window) =>
         GetWindowDisplayAffinity(window, out uint value) && value == ExcludeFromCapture;
 
-    internal static bool ApplyAppearance(Form window, bool transparent, double opacity)
+    internal static bool ApplyAppearance(Form window, bool transparent, double opacity, bool excludeCapture = true)
     {
         window.AllowTransparency = transparent;
         window.Opacity = transparent ? opacity : 1;
+        if (!excludeCapture)
+            return SetWindowDisplayAffinity(window.Handle, NoCaptureAffinity) && !IsProtected(window.Handle);
         if (Protect(window.Handle))
             return true;
 
@@ -36,14 +42,23 @@ internal static class WindowsFeatures
         return false;
     }
 
+    internal static void UseDarkTitleBar(IntPtr window)
+    {
+        if (SystemInformation.HighContrast) return;
+        int enabled = 1, background = 0x1B1510, foreground = 0xF9F6F1;
+        DwmSetWindowAttribute(window, ImmersiveDarkMode, ref enabled, sizeof(int));
+        DwmSetWindowAttribute(window, CaptionColor, ref background, sizeof(int));
+        DwmSetWindowAttribute(window, CaptionTextColor, ref foreground, sizeof(int));
+    }
+
     internal static bool RegisterShortcut(IntPtr window) =>
         RegisterHotKey(window, HotkeyId, 0x4002, (uint)Keys.Enter);
 
     internal static void UnregisterShortcut(IntPtr window) => UnregisterHotKey(window, HotkeyId);
 
-    internal static async Task<byte[]> CaptureAsync(IntPtr window, Rectangle bounds)
+    internal static async Task<byte[]> CaptureAsync(IntPtr window, Rectangle bounds, bool requireExclusion = true)
     {
-        if (!IsProtected(window))
+        if (requireExclusion && !IsProtected(window))
             throw new InvalidOperationException("Windows capture exclusion is unavailable.");
 
         await Task.Run(() => DwmFlush());
@@ -130,6 +145,8 @@ internal static class WindowsFeatures
     private static extern bool UnregisterHotKey(IntPtr window, int id);
     [DllImport("dwmapi.dll")]
     private static extern int DwmFlush();
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int valueSize);
     [DllImport("crypt32.dll", CharSet = CharSet.Unicode)]
     private static extern bool CryptProtectData(ref DataBlob input, string? description, IntPtr entropy, IntPtr reserved, IntPtr prompt, uint flags, out DataBlob output);
     [DllImport("crypt32.dll")]

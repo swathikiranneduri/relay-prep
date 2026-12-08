@@ -11,7 +11,9 @@ Relay Prep is a native Windows desktop assistant. Its single workspace shows the
 5. Press **Ctrl+Enter** or click **Generate**. If Windows cannot register the shortcut globally, the header reads **Ctrl+Enter in app only**. Choose **STAR answer** for a structured format. You can type a question to override the transcript.
 6. To ask about your screen, select a display and click **Capture screen**. Review the thumbnail or remove it. **Generate** submits the attached image with your optional question. The app applies exclusion before showing the window and checks Windows affinity before taking a screenshot.
 
-Use **Always on top** in Settings to control whether the session stays above other windows. Chat, transcript, context, and previews stay in app memory. OpenAI receives the inputs needed for the requested operation.
+Use the arrows above **Answers** to browse your current session. Answers can include code blocks and diagrams. Notes can set preferences for tone, length, and format.
+
+Use **Window opacity** in Settings to adjust Transparent mode. **Always on top** controls whether the session stays above other windows. Capture exclusion starts on. Use the header toggle to switch whether Relay Prep is available to supported screen capture. The app hides its running taskbar button while exclusion is on and has no notification-area icon. Chat, transcript, context, and previews stay in app memory. OpenAI receives the inputs needed for the requested operation.
 
 ## Capture checks
 

@@ -19,7 +19,7 @@ internal sealed partial class PrepWindow : Form
     private readonly RichTextBox chat = Reader("Generated answers");
     private readonly TextBox resume = Box("Paste your résumé or import it");
     private readonly TextBox job = Box("Paste a job description or import it");
-    private readonly TextBox notes = Box("Add facts and examples you want to use in your answers");
+    private readonly TextBox notes = Box("Describe how answers should sound, or add facts and examples");
     private readonly TextBox keyInput = new() { UseSystemPasswordChar = true, Width = 240, AccessibleName = "OpenAI Platform API key" };
     private readonly CheckBox star = new() { Text = "STAR answer", AutoSize = true };
     private readonly CheckBox pin = new() { Text = "Always on top", AutoSize = true };
@@ -44,6 +44,9 @@ internal sealed partial class PrepWindow : Form
     private string? latestLiveTranscript;
     private bool hotkey;
     private bool transparent;
+    private bool excludeCapture = true;
+    private int opacityPercent = 70;
+    private readonly System.Windows.Forms.Timer opacityApply = new() { Interval = 140 };
     private bool movingOrSizing;
     private int latestInputLevel;
     private static readonly string AppearancePath = Path.Combine(
@@ -52,14 +55,23 @@ internal sealed partial class PrepWindow : Form
 
     internal PrepWindow(bool? startTransparent = null)
     {
-        try { transparent = startTransparent ?? (File.Exists(AppearancePath) && File.ReadAllText(AppearancePath) == "transparent"); }
+        try
+        {
+            string saved = File.Exists(AppearancePath) ? File.ReadAllText(AppearancePath).Trim() : "";
+            var parts = saved.Split(':');
+            transparent = startTransparent ?? parts[0].Equals("transparent", StringComparison.Ordinal);
+            if (parts.Length == 2 && int.TryParse(parts[1], out int value))
+                opacityPercent = Math.Clamp(value, opacitySlider.Minimum, opacitySlider.Maximum);
+        }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { transparent = false; }
         try { economy.Checked = File.Exists(TranscriptionModePath) && File.ReadAllText(TranscriptionModePath) == "economy"; }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { economy.Checked = false; }
         api = new(http);
         Text = "Relay Prep";
-        Icon = SystemIcons.Application;
+        Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Application;
         FormBorderStyle = FormBorderStyle.Sizable;
+        ShowInTaskbar = false;
+        MinimizeBox = false;
         DoubleBuffered = true;
         BackColor = Background;
         ForeColor = Ink;
@@ -75,7 +87,15 @@ internal sealed partial class PrepWindow : Form
         {
             lifetime.Cancel();
             preview.Image?.Dispose();
+            diagramImage.Image?.Dispose();
+            opacityApply.Dispose();
             http.Dispose();
+        };
+        opacityApply.Tick += (_, _) =>
+        {
+            opacityApply.Stop();
+            SetAppearance(true);
+            SaveAppearance();
         };
         start.Click += async (_, _) => await StartMicAsync();
         testMic.Click += async (_, _) => await StartMicAsync(testOnly: true);
@@ -137,6 +157,7 @@ internal sealed partial class PrepWindow : Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
+        WindowsFeatures.UseDarkTitleBar(Handle);
         ApplyAppearance();
         hotkey = WindowsFeatures.RegisterShortcut(Handle);
         shortcutStatus.Text = hotkey ? "Ctrl+Enter active" : "Ctrl+Enter in app only";
@@ -145,19 +166,26 @@ internal sealed partial class PrepWindow : Form
     internal void SetAppearance(bool useTransparency)
     {
         transparent = useTransparency;
-        bool wasVisible = Visible;
-        if (wasVisible) Hide();
+        bool switchingLayerMode = (Opacity < 1) != (transparent && !HighContrast);
+        bool temporarilyHidden = switchingLayerMode && Visible;
+        if (temporarilyHidden) Hide();
         ApplyAppearance();
-        if (wasVisible) Show();
+        if (temporarilyHidden) Show();
     }
 
     private void ChangeAppearance()
     {
+        opacityApply.Stop();
         SetAppearance(!transparent);
+        SaveAppearance();
+    }
+
+    private void SaveAppearance()
+    {
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(AppearancePath)!);
-            File.WriteAllText(AppearancePath, transparent ? "transparent" : "dark");
+            File.WriteAllText(AppearancePath, $"{(transparent ? "transparent" : "dark")}:{opacityPercent}");
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
@@ -167,16 +195,32 @@ internal sealed partial class PrepWindow : Form
 
     private void ApplyAppearance()
     {
-        bool protectedWindow = WindowsFeatures.ApplyAppearance(this, transparent && !SystemInformation.HighContrast, .89);
-        ShowCaptureStatus(protectedWindow);
+        bool applied = WindowsFeatures.ApplyAppearance(this, transparent && !HighContrast, opacityPercent / 100.0, excludeCapture);
+        ShowCaptureStatus(applied);
         appearance.Text = Opacity < 1 ? "Transparent" : "Dark";
     }
 
-    private void ShowCaptureStatus(bool protectedWindow)
+    internal void SetCaptureExcluded(bool exclude)
     {
-        captureStatus.Text = protectedWindow ? "Capture exclusion on" : "Capture exclusion unavailable";
-        captureStatus.ForeColor = protectedWindow ? Active : Ink;
-        capture.Enabled = protectedWindow;
+        if (excludeCapture == exclude) return;
+        bool wasVisible = Visible;
+        if (wasVisible) Hide();
+        excludeCapture = exclude;
+        ShowInTaskbar = !exclude;
+        MinimizeBox = !exclude;
+        ApplyAppearance();
+        if (wasVisible) Show();
+    }
+
+    internal void SetOpacityPercent(int percent) =>
+        opacityPercent = Math.Clamp(percent, opacitySlider.Minimum, opacitySlider.Maximum);
+
+    private void ShowCaptureStatus(bool applied)
+    {
+        captureStatus.Text = !applied ? "Capture status unavailable" : excludeCapture ? "Capture exclusion on" : "Visible in screen shares";
+        captureStatus.ForeColor = applied && excludeCapture ? Active : Ink;
+        sharing.Text = excludeCapture ? "Show in share" : "Exclude from share";
+        capture.Enabled = !excludeCapture || applied;
     }
 
     protected override void OnResizeBegin(EventArgs e)
@@ -190,7 +234,7 @@ internal sealed partial class PrepWindow : Form
         base.OnResizeEnd(e);
         movingOrSizing = false;
         inputLevel.SetLevel(latestInputLevel);
-        if (!WindowsFeatures.IsProtected(Handle)) ShowCaptureStatus(WindowsFeatures.Protect(Handle));
+        if (excludeCapture && !WindowsFeatures.IsProtected(Handle)) ShowCaptureStatus(WindowsFeatures.Protect(Handle));
     }
 
     protected override void OnHandleDestroyed(EventArgs e)
@@ -226,7 +270,7 @@ internal sealed partial class PrepWindow : Form
         var page = Card();
         var save = Button("Save key", accent: true);
         var clear = Button("Forget saved key");
-        var body = Grid(1, AutoRow(), AutoRow(), AutoRow(), AutoRow(), AutoRow(), AutoRow());
+        var body = Grid(1, AutoRow(), AutoRow(), AutoRow(), AutoRow(), AutoRow(), AutoRow(), AutoRow(), AutoRow());
         body.Controls.Add(Heading("OpenAI Platform"), 0, 0);
         body.Controls.Add(Label("API key"), 0, 1);
         keyInput.BackColor = Field;
@@ -236,6 +280,19 @@ internal sealed partial class PrepWindow : Form
         body.Controls.Add(Flow(pin), 0, 4);
         economy.ForeColor = Ink;
         body.Controls.Add(Flow(economy), 0, 5);
+        var opacityLabel = Label($"Window opacity: {opacityPercent}%");
+        opacitySlider.Value = opacityPercent;
+        opacitySlider.AccessibleName = "Window opacity";
+        opacitySlider.Enabled = !HighContrast;
+        opacitySlider.ValueChanged += (_, _) =>
+        {
+            SetOpacityPercent(opacitySlider.Value);
+            opacityLabel.Text = $"Window opacity: {opacityPercent}%";
+            opacityApply.Stop();
+            opacityApply.Start();
+        };
+        body.Controls.Add(opacityLabel, 0, 6);
+        body.Controls.Add(Flow(opacitySlider), 0, 7);
         page.Controls.Add(body);
         save.Click += (_, _) =>
         {
@@ -492,15 +549,15 @@ internal sealed partial class PrepWindow : Form
         send.Enabled = false;
         cancel.Visible = cancel.Enabled = true;
         ShowPage(0);
-        if (chat.TextLength > 30_000) chat.Text = chat.Text[^20_000..];
-        chat.AppendText((chat.TextLength == 0 ? "" : "\r\n\r\n") + (prompt.Length > 0
-            ? "You: " + prompt : image is not null ? "You: Screenshot" : "You: Latest transcript") + "\r\nRelay Prep: ");
+        var page = answerPages.Add(prompt.Length > 0 ? Limit(prompt, 5000)
+            : image is not null ? "Screenshot" : "Latest transcript");
+        RenderAnswer();
         if (image is not null && ReferenceEquals(image, screenshot)) SetScreenshot(null);
         question.Clear();
         message.Text = "Generating…";
         try
         {
-            await api.AnswerAsync(currentKey, input, delta => chat.AppendText(delta), session.Token);
+            await api.AnswerAsync(currentKey, input, delta => AppendAnswer(page, delta), session.Token);
             message.Text = "Answer ready.";
         }
         catch (Exception error)
@@ -515,6 +572,8 @@ internal sealed partial class PrepWindow : Form
         finally
         {
             answer = null;
+            page.Finished = true;
+            if (!IsDisposed && answerPages.Current == page) RenderAnswer();
             if (!IsDisposed) { send.Enabled = true; cancel.Visible = cancel.Enabled = false; }
         }
     }
@@ -522,17 +581,26 @@ internal sealed partial class PrepWindow : Form
     private async Task CaptureAsync()
     {
         capture.Enabled = false;
+        bool hideForCapture = !excludeCapture && Visible;
         try
         {
             Screen target = displays.SelectedIndex == 0 ? Screen.FromHandle(Handle)
                 : Screen.AllScreens.FirstOrDefault(screen => screen.DeviceName == displays.SelectedItem as string) ?? Screen.FromHandle(Handle);
-            byte[] image = await WindowsFeatures.CaptureAsync(Handle, target.Bounds);
+            if (hideForCapture) Hide();
+            byte[] image = await WindowsFeatures.CaptureAsync(Handle, target.Bounds, requireExclusion: excludeCapture);
             if (IsDisposed) return;
             SetScreenshot(image);
             message.Text = "Preview ready. Generate sends this image to OpenAI.";
         }
         catch (Exception error) { if (!IsDisposed) message.Text = Failure(error); }
-        finally { if (!IsDisposed) capture.Enabled = WindowsFeatures.IsProtected(Handle); }
+        finally
+        {
+            if (!IsDisposed)
+            {
+                if (hideForCapture) Show();
+                capture.Enabled = !excludeCapture || WindowsFeatures.IsProtected(Handle);
+            }
+        }
     }
 
     private void SetScreenshot(byte[]? image)

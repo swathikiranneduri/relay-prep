@@ -1,4 +1,9 @@
-Run **RelayPrep-Setup-win-x64.exe** to install Relay Prep 0.5.0 for your Windows account. This installer is unsigned.
+Run **RelayPrep-Setup-win-x64.exe** to install Relay Prep 0.6.0 for your Windows account. This installer is unsigned.
+
+- Every answer gets a page. Use the arrows above Answers to revisit previous responses. Code gets syntax labels and monospace formatting. Supported flowcharts render as diagrams with a text view.
+- Use Notes to set response preferences such as length, tone, and format.
+- The title bar is dark and the app has a custom icon. Transparent mode uses the opacity slider in Settings.
+- Capture exclusion starts on. Use the header toggle to show Relay Prep in a share and restore its taskbar button, or turn exclusion back on. The app has no notification-area icon. Capture exclusion depends on how the sharing app captures the display.
 
 The app includes a microphone picker, rolling transcription, Ctrl+Enter, brief and STAR answers, context tabs, and screenshot previews. Add an OpenAI Platform key in Settings to use the live API.
 
