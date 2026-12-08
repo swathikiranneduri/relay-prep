@@ -12,17 +12,70 @@ internal static class Checks
         if (!args.Contains("--network-only"))
         {
             Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
-            CheckWindow();
+            int preview = Array.IndexOf(args, "--layout-preview");
+            CheckWindow(preview >= 0 ? args[preview + 1] : null);
         }
         CheckTransportAsync().GetAwaiter().GetResult();
     }
 
-    private static void CheckWindow()
+    private static void CheckWindow(string? previewPath)
     {
         using var window = new PrepWindow();
         Require(WindowsFeatures.IsProtected(window.Handle), "Relay Prep affinity reads back as 0x11.");
         Require(Microphone.Devices().All(device => !string.IsNullOrWhiteSpace(device.Name)), "Microphone enumeration returned valid entries.");
         Console.WriteLine($"Microphone entries: {Microphone.Devices().Count()}");
+
+        window.Show();
+        Console.WriteLine($"Layout DPI {window.DeviceDpi}, scale {window.AutoScaleDimensions}/{window.CurrentAutoScaleDimensions}, client {window.ClientSize}, minimum {window.MinimumSize}.");
+        Size minimum = window.MinimumSize - (window.Size - window.ClientSize);
+        var layoutErrors = new HashSet<string>();
+        foreach (Size size in new[] { window.ClientSize, minimum, window.LogicalToDeviceUnits(new Size(1350, 850)) })
+        {
+            window.ClientSize = size;
+            Application.DoEvents();
+            foreach (Button page in Descendants(window).OfType<Button>().Where(button =>
+                button.Visible && button.Text is "Session" or "Résumé" or "Job description" or "Notes" or "Settings"))
+            {
+                page.PerformClick();
+                Application.DoEvents();
+                foreach (Control control in Descendants(window).Where(control => control.Visible &&
+                    control is Label or Button or CheckBox or ComboBox))
+                {
+                    Size preferred = control.GetPreferredSize(Size.Empty);
+                    int height = control is ComboBox ? control.Font.Height + 4 : preferred.Height;
+                    if (control.Height < height || control.Left < 0 || control.Right > control.Parent!.ClientSize.Width ||
+                        control.Top < 0 || control.Bottom > control.Parent.ClientSize.Height)
+                        layoutErrors.Add($"Clipped '{control.Text}' at {size}: {control.Bounds}, preferred {preferred}, parent {control.Parent!.ClientRectangle}.");
+                }
+                if (page.Text == "Session")
+                {
+                    RichTextBox answerBox = Descendants(window).OfType<RichTextBox>().Single(box => box.AccessibleName == "Generated answers");
+                    if (answerBox.Parent!.Height < window.LogicalToDeviceUnits(125))
+                        layoutErrors.Add($"Answer pane too short at {size}: {answerBox.Parent.Height} pixels.");
+                }
+            }
+        }
+        if (layoutErrors.Count > 0) throw new Exception(string.Join(Environment.NewLine, layoutErrors));
+        Console.WriteLine($"PASS: navigation, labels, and controls fit at default, minimum, and large window sizes (DPI {window.DeviceDpi}).");
+
+        if (previewPath is not null)
+        {
+            Descendants(window).OfType<Button>().Single(button => button.Text == "Session").PerformClick();
+            window.ClientSize = window.LogicalToDeviceUnits(new Size(1056, 690));
+            Application.DoEvents();
+            using var image = new Bitmap(window.Width, window.Height);
+            window.DrawToBitmap(image, new Rectangle(Point.Empty, image.Size));
+            image.Save(previewPath);
+        }
+    }
+
+    private static IEnumerable<Control> Descendants(Control parent)
+    {
+        foreach (Control control in parent.Controls)
+        {
+            yield return control;
+            foreach (Control child in Descendants(control)) yield return child;
+        }
     }
 
     private static async Task CheckTransportAsync()

@@ -4,35 +4,31 @@ using System.Xml.Linq;
 
 namespace RelayPrep;
 
-internal sealed class PrepWindow : Form
+internal sealed partial class PrepWindow : Form
 {
-    private static readonly Color Ink = Color.FromArgb(25, 50, 45);
-    private static readonly Color Muted = Color.FromArgb(67, 91, 81);
-    private static readonly Color Paper = Color.FromArgb(242, 246, 235);
-    private static readonly Color Mint = Color.FromArgb(208, 237, 181);
-    private readonly ComboBox devices = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 315 };
-    private readonly ComboBox displays = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 165 };
+    private readonly ComboBox devices = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill };
+    private readonly ComboBox displays = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill };
     private readonly Label micStatus = Label("Mic off");
     private readonly Label captureStatus = Label("Checking capture exclusion…");
     private readonly Label shortcutStatus = Label("Checking Ctrl+Enter…");
     private readonly Label message = Label("");
-    private readonly TextBox transcript = Box("Recent microphone transcript", readOnly: true);
+    private readonly RichTextBox transcript = Reader("Recent microphone transcript");
     private readonly TextBox question = Box("Type a question or use the latest transcript");
-    private readonly TextBox chat = Box("Answers appear here", readOnly: true);
+    private readonly RichTextBox chat = Reader("Generated answers");
     private readonly TextBox resume = Box("Paste your résumé or import it");
     private readonly TextBox job = Box("Paste a job description or import it");
     private readonly TextBox notes = Box("Add facts and examples you want to use in your answers");
     private readonly TextBox keyInput = new() { UseSystemPasswordChar = true, Width = 320, AccessibleName = "OpenAI Platform API key" };
     private readonly CheckBox star = new() { Text = "STAR answer", AutoSize = true };
     private readonly CheckBox pin = new() { Text = "Always on top", AutoSize = true };
-    private readonly PictureBox preview = new() { Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom, BackColor = Paper };
+    private readonly PictureBox preview = new() { Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom, BackColor = Surface };
     private readonly Button start = Button("Start mic", accent: true);
     private readonly Button stop = Button("Stop mic");
     private readonly Button send = Button("Generate", accent: true);
     private readonly Button capture = Button("Capture");
     private readonly Button remove = Button("Remove image");
     private readonly Button cancel = Button("Cancel answer");
-    private readonly TabControl tabs = new() { Dock = DockStyle.Fill };
+
     private readonly CancellationTokenSource lifetime = new();
     private readonly HttpClient http = new() { Timeout = TimeSpan.FromSeconds(35) };
     private readonly PlatformClient api;
@@ -47,13 +43,15 @@ internal sealed class PrepWindow : Form
         api = new(http);
         Text = "Relay Prep";
         Icon = SystemIcons.Application;
-        BackColor = Paper;
+        BackColor = Background;
         ForeColor = Ink;
         Font = new Font("Segoe UI", 10);
-        MinimumSize = new Size(870, 675);
-        ClientSize = new Size(990, 745);
+        AutoScaleDimensions = new SizeF(96, 96);
+        AutoScaleMode = AutoScaleMode.Dpi;
+        ClientSize = new Size(1056, 690);
         StartPosition = FormStartPosition.CenterScreen;
         stop.Enabled = remove.Enabled = cancel.Enabled = false;
+        cancel.Visible = remove.Visible = false;
         FormClosed += (_, _) =>
         {
             lifetime.Cancel();
@@ -74,57 +72,6 @@ internal sealed class PrepWindow : Form
         pin.CheckedChanged += (_, _) => TopMost = pin.Checked;
         question.AccessibleName = "Optional typed question";
 
-        var root = Grid(1, new Padding(22, 16, 22, 12));
-        root.RowStyles.Add(new(SizeType.Absolute, 68));
-        root.RowStyles.Add(new(SizeType.Percent, 100));
-        root.RowStyles.Add(new(SizeType.Absolute, 48));
-        var header = Grid(2);
-        header.ColumnStyles.Add(new(SizeType.Percent, 54));
-        header.ColumnStyles.Add(new(SizeType.Percent, 46));
-        var title = Label("Relay Prep");
-        title.Font = new Font("Segoe UI", 25, FontStyle.Bold);
-        header.Controls.Add(title, 0, 0);
-        var flags = Flow(captureStatus, shortcutStatus, pin);
-        flags.FlowDirection = FlowDirection.RightToLeft;
-        header.Controls.Add(flags, 1, 0);
-        root.Controls.Add(header, 0, 0);
-        root.Controls.Add(tabs, 0, 1);
-        root.Controls.Add(message, 0, 2);
-        message.MaximumSize = new Size(810, 43);
-        Controls.Add(root);
-
-        var session = new TabPage("Session") { BackColor = Paper };
-        var workspace = Grid(2, new Padding(10));
-        workspace.ColumnStyles.Add(new(SizeType.Percent, 45));
-        workspace.ColumnStyles.Add(new(SizeType.Percent, 55));
-        var listening = Grid(1, new Padding(10));
-        foreach (int size in new[] { 30, 37, 41, 27, 0 })
-            listening.RowStyles.Add(new(size == 0 ? SizeType.Percent : SizeType.Absolute, size == 0 ? 100 : size));
-        listening.Controls.Add(Heading("Listen"), 0, 0);
-        listening.Controls.Add(devices, 0, 1);
-        listening.Controls.Add(Flow(start, stop, micStatus), 0, 2);
-        listening.Controls.Add(Label("Recent transcript"), 0, 3);
-        listening.Controls.Add(transcript, 0, 4);
-        workspace.Controls.Add(listening, 0, 0);
-
-        var responding = Grid(1, new Padding(10));
-        foreach (int size in new[] { 30, 0, 27, 66, 39, 110, 40 })
-            responding.RowStyles.Add(new(size == 0 ? SizeType.Percent : SizeType.Absolute, size == 0 ? 100 : size));
-        responding.Controls.Add(Heading("Answer"), 0, 0);
-        responding.Controls.Add(chat, 0, 1);
-        responding.Controls.Add(Label("Question (optional)"), 0, 2);
-        responding.Controls.Add(question, 0, 3);
-        responding.Controls.Add(Flow(displays, capture, remove), 0, 4);
-        responding.Controls.Add(preview, 0, 5);
-        responding.Controls.Add(Flow(send, star, cancel), 0, 6);
-        workspace.Controls.Add(responding, 1, 0);
-        session.Controls.Add(workspace);
-        tabs.TabPages.Add(session);
-        tabs.TabPages.Add(ContextTab("Résumé", resume));
-        tabs.TabPages.Add(ContextTab("Job description", job));
-        tabs.TabPages.Add(ContextTab("Notes", notes));
-        tabs.TabPages.Add(SettingsTab());
-
         foreach (var device in Microphone.Devices()) devices.Items.Add(device);
         if (devices.Items.Count > 0) devices.SelectedIndex = 0;
         else { start.Enabled = false; micStatus.Text = "No microphone found"; }
@@ -137,11 +84,25 @@ internal sealed class PrepWindow : Form
             message.Text = "Add an OpenAI Platform key in Settings to transcribe or generate answers.";
     }
 
+    protected override void OnLoad(EventArgs e)
+    {
+        SuspendLayout();
+        AutoScaleDimensions = new SizeF(96, 96);
+        BuildLayout();
+        PerformAutoScale();
+        MinimumSize = LogicalToDeviceUnits(new Size(860, 650));
+        ClientSize = LogicalToDeviceUnits(new Size(1056, 690));
+        ResumeLayout(performLayout: true);
+        CenterToScreen();
+        base.OnLoad(e);
+    }
+
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
         bool protectedWindow = WindowsFeatures.Protect(Handle);
         captureStatus.Text = protectedWindow ? "Capture exclusion on" : "Capture exclusion unavailable";
+        captureStatus.ForeColor = protectedWindow ? Active : Ink;
         capture.Enabled = protectedWindow;
         hotkey = WindowsFeatures.RegisterShortcut(Handle);
         shortcutStatus.Text = hotkey ? "Ctrl+Enter active" : "Ctrl+Enter in app only";
@@ -175,18 +136,19 @@ internal sealed class PrepWindow : Form
         return base.ProcessCmdKey(ref msg, keyData);
     }
 
-    private TabPage SettingsTab()
+    private Panel SettingsPage()
     {
-        var page = new TabPage("Settings") { BackColor = Paper };
+        var page = Card();
         var save = Button("Save key", accent: true);
         var clear = Button("Forget saved key");
-        var body = Grid(1, new Padding(20));
-        foreach (int size in new[] { 33, 43, 40, 50, 0 })
-            body.RowStyles.Add(new(size == 0 ? SizeType.Percent : SizeType.Absolute, size == 0 ? 100 : size));
+        var body = Grid(1, new RowStyle(SizeType.AutoSize), new RowStyle(SizeType.AutoSize),
+            new RowStyle(SizeType.AutoSize), new RowStyle(SizeType.AutoSize));
         body.Controls.Add(Heading("OpenAI Platform"), 0, 0);
-        body.Controls.Add(Flow(keyInput, save, clear), 0, 1);
-        body.Controls.Add(Label("Windows encrypts the saved key for your account."), 0, 2);
-        body.Controls.Add(Label("Mic audio is sent while recording. Context and screenshots are sent when you generate."), 0, 3);
+        body.Controls.Add(Label("API key"), 0, 1);
+        keyInput.BackColor = Field;
+        keyInput.ForeColor = Ink;
+        body.Controls.Add(Flow(keyInput, save, clear), 0, 2);
+        body.Controls.Add(Label("Windows encrypts your saved API key."), 0, 3);
         page.Controls.Add(body);
         save.Click += (_, _) =>
         {
@@ -219,12 +181,11 @@ internal sealed class PrepWindow : Form
         return page;
     }
 
-    private TabPage ContextTab(string name, TextBox editor)
+    private Panel ContextPage(string name, TextBox editor)
     {
-        var page = new TabPage(name) { BackColor = Paper };
-        var grid = Grid(1, new Padding(20));
-        grid.RowStyles.Add(new(SizeType.Absolute, 45));
-        grid.RowStyles.Add(new(SizeType.Percent, 100));
+        var page = Card();
+        var grid = Grid(1, new RowStyle(SizeType.AutoSize), new RowStyle(SizeType.AutoSize),
+            new RowStyle(SizeType.Percent, 100));
         var load = Button("Import text or DOCX");
         load.Click += (_, _) =>
         {
@@ -237,8 +198,9 @@ internal sealed class PrepWindow : Form
             }
             catch (Exception) { message.Text = "Could not open that document. You can paste its text."; }
         };
-        grid.Controls.Add(Flow(load), 0, 0);
-        grid.Controls.Add(editor, 0, 1);
+        grid.Controls.Add(Heading(name), 0, 0);
+        grid.Controls.Add(Flow(load), 0, 1);
+        grid.Controls.Add(Editor(editor), 0, 2);
         page.Controls.Add(grid);
         return page;
     }
@@ -330,8 +292,8 @@ internal sealed class PrepWindow : Form
         session.CancelAfter(TimeSpan.FromSeconds(90));
         answer = session;
         send.Enabled = false;
-        cancel.Enabled = true;
-        tabs.SelectedIndex = 0;
+        cancel.Visible = cancel.Enabled = true;
+        ShowPage(0);
         if (chat.TextLength > 30_000) chat.Text = chat.Text[^20_000..];
         chat.AppendText((chat.TextLength == 0 ? "" : "\r\n\r\n") + (prompt.Length > 0
             ? "You: " + prompt : image is not null ? "You: Screenshot" : "You: Latest transcript") + "\r\nRelay Prep: ");
@@ -355,7 +317,7 @@ internal sealed class PrepWindow : Form
         finally
         {
             answer = null;
-            if (!IsDisposed) { send.Enabled = true; cancel.Enabled = false; }
+            if (!IsDisposed) { send.Enabled = true; cancel.Visible = cancel.Enabled = false; }
         }
     }
 
@@ -380,7 +342,9 @@ internal sealed class PrepWindow : Form
         preview.Image?.Dispose();
         preview.Image = null;
         screenshot = image;
-        remove.Enabled = image is not null;
+        remove.Visible = remove.Enabled = image is not null;
+        attachmentRow.Height = image is null ? 0 : LogicalToDeviceUnits(110);
+        attachment.Visible = image is not null;
         if (image is null) return;
         using var stream = new MemoryStream(image);
         using var original = Image.FromStream(stream);
@@ -406,33 +370,4 @@ internal sealed class PrepWindow : Form
         : error is OperationCanceledException ? "The request timed out." : "The operation failed. Try again.";
 
     private static string Limit(string value, int maximum) => value.Length > maximum ? value[..maximum] : value;
-    private static TableLayoutPanel Grid(int columns, Padding padding = default) =>
-        new() { Dock = DockStyle.Fill, ColumnCount = columns, Padding = padding };
-    private static FlowLayoutPanel Flow(params Control[] controls)
-    {
-        var panel = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
-        panel.Controls.AddRange(controls);
-        return panel;
-    }
-    private static TextBox Box(string placeholder, bool readOnly = false) =>
-        new() { Multiline = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill,
-            PlaceholderText = placeholder, AccessibleName = placeholder, ReadOnly = readOnly, BackColor = Color.White,
-            ForeColor = Ink, MaxLength = 24_000 };
-    private static Label Label(string text) =>
-        new() { Text = text, AutoSize = true, ForeColor = Muted, Margin = new Padding(3, 8, 5, 2) };
-    private static Label Heading(string text)
-    {
-        var label = Label(text);
-        label.Font = new Font("Segoe UI", 13, FontStyle.Bold);
-        label.ForeColor = Ink;
-        label.Margin = new Padding(3, 0, 3, 0);
-        return label;
-    }
-    private static Button Button(string text, bool accent = false)
-    {
-        var button = new Button { Text = text, AutoSize = true, FlatStyle = FlatStyle.Flat,
-            BackColor = accent ? Mint : Color.White, ForeColor = Ink, Padding = new Padding(6, 1, 6, 1) };
-        button.FlatAppearance.BorderColor = Color.FromArgb(179, 199, 175);
-        return button;
-    }
 }
