@@ -19,6 +19,23 @@ internal static class WindowsFeatures
     internal static bool IsProtected(IntPtr window) =>
         GetWindowDisplayAffinity(window, out uint value) && value == ExcludeFromCapture;
 
+    internal static bool ApplyAppearance(Form window, bool transparent, double opacity)
+    {
+        window.AllowTransparency = transparent;
+        window.Opacity = transparent ? opacity : 1;
+        if (Protect(window.Handle))
+            return true;
+
+        if (transparent)
+        {
+            // Some Windows configurations reject affinity on a layered window.
+            window.Opacity = 1;
+            window.AllowTransparency = false;
+            return Protect(window.Handle);
+        }
+        return false;
+    }
+
     internal static bool RegisterShortcut(IntPtr window) =>
         RegisterHotKey(window, HotkeyId, 0x4002, (uint)Keys.Enter);
 

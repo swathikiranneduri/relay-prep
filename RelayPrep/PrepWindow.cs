@@ -18,7 +18,7 @@ internal sealed partial class PrepWindow : Form
     private readonly TextBox resume = Box("Paste your résumé or import it");
     private readonly TextBox job = Box("Paste a job description or import it");
     private readonly TextBox notes = Box("Add facts and examples you want to use in your answers");
-    private readonly TextBox keyInput = new() { UseSystemPasswordChar = true, Width = 320, AccessibleName = "OpenAI Platform API key" };
+    private readonly TextBox keyInput = new() { UseSystemPasswordChar = true, Width = 240, AccessibleName = "OpenAI Platform API key" };
     private readonly CheckBox star = new() { Text = "STAR answer", AutoSize = true };
     private readonly CheckBox pin = new() { Text = "Always on top", AutoSize = true };
     private readonly PictureBox preview = new() { Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom, BackColor = Surface };
@@ -37,12 +37,17 @@ internal sealed partial class PrepWindow : Form
     private byte[]? screenshot;
     private string? key;
     private bool hotkey;
+    private bool transparent;
+    private readonly Func<bool> launcherProtected;
 
-    internal PrepWindow()
+    internal PrepWindow(bool transparent = false, Func<bool>? launcherProtected = null)
     {
+        this.transparent = transparent;
+        this.launcherProtected = launcherProtected ?? (() => true);
         api = new(http);
-        Text = "Relay Prep";
+        Text = "Relay Prep · Session";
         Icon = SystemIcons.Application;
+        FormBorderStyle = FormBorderStyle.SizableToolWindow;
         BackColor = Background;
         ForeColor = Ink;
         Font = new Font("Segoe UI", 10);
@@ -52,6 +57,7 @@ internal sealed partial class PrepWindow : Form
         StartPosition = FormStartPosition.CenterScreen;
         stop.Enabled = remove.Enabled = cancel.Enabled = false;
         cancel.Visible = remove.Visible = false;
+        pin.Checked = TopMost = true;
         FormClosed += (_, _) =>
         {
             lifetime.Cancel();
@@ -90,22 +96,42 @@ internal sealed partial class PrepWindow : Form
         AutoScaleDimensions = new SizeF(96, 96);
         BuildLayout();
         PerformAutoScale();
-        MinimumSize = LogicalToDeviceUnits(new Size(860, 650));
-        ClientSize = LogicalToDeviceUnits(new Size(1056, 690));
+        Rectangle screen = Screen.FromPoint(Location).WorkingArea;
+        MinimumSize = LimitToScreen(LogicalToDeviceUnits(new Size(620, 660)), screen.Size);
+        Size preferred = LimitToScreen(SizeFromClientSize(LogicalToDeviceUnits(new Size(658, 640))), screen.Size);
+        Size = preferred;
         ResumeLayout(performLayout: true);
-        CenterToScreen();
+        Location = new Point(Math.Clamp(Left, screen.Left, screen.Right - Width),
+            Math.Clamp(Top, screen.Top, screen.Bottom - Height));
         base.OnLoad(e);
     }
+
+    private static Size LimitToScreen(Size size, Size screen) =>
+        new(Math.Min(size.Width, screen.Width), Math.Min(size.Height, screen.Height));
 
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        bool protectedWindow = WindowsFeatures.Protect(Handle);
+        ApplyAppearance();
+        hotkey = WindowsFeatures.RegisterShortcut(Handle);
+        shortcutStatus.Text = hotkey ? "Ctrl+Enter active" : "Ctrl+Enter in app only";
+    }
+
+    internal void SetAppearance(bool useTransparency)
+    {
+        transparent = useTransparency;
+        bool wasVisible = Visible;
+        if (wasVisible) Hide();
+        ApplyAppearance();
+        if (wasVisible) Show();
+    }
+
+    private void ApplyAppearance()
+    {
+        bool protectedWindow = WindowsFeatures.ApplyAppearance(this, transparent && !SystemInformation.HighContrast, .89);
         captureStatus.Text = protectedWindow ? "Capture exclusion on" : "Capture exclusion unavailable";
         captureStatus.ForeColor = protectedWindow ? Active : Ink;
         capture.Enabled = protectedWindow;
-        hotkey = WindowsFeatures.RegisterShortcut(Handle);
-        shortcutStatus.Text = hotkey ? "Ctrl+Enter active" : "Ctrl+Enter in app only";
     }
 
     protected override void OnHandleDestroyed(EventArgs e)
@@ -141,14 +167,14 @@ internal sealed partial class PrepWindow : Form
         var page = Card();
         var save = Button("Save key", accent: true);
         var clear = Button("Forget saved key");
-        var body = Grid(1, new RowStyle(SizeType.AutoSize), new RowStyle(SizeType.AutoSize),
-            new RowStyle(SizeType.AutoSize), new RowStyle(SizeType.AutoSize));
+        var body = Grid(1, AutoRow(), AutoRow(), AutoRow(), AutoRow(), AutoRow());
         body.Controls.Add(Heading("OpenAI Platform"), 0, 0);
         body.Controls.Add(Label("API key"), 0, 1);
         keyInput.BackColor = Field;
         keyInput.ForeColor = Ink;
         body.Controls.Add(Flow(keyInput, save, clear), 0, 2);
         body.Controls.Add(Label("Windows encrypts your saved API key."), 0, 3);
+        body.Controls.Add(Flow(pin), 0, 4);
         page.Controls.Add(body);
         save.Click += (_, _) =>
         {
@@ -326,6 +352,8 @@ internal sealed partial class PrepWindow : Form
         capture.Enabled = false;
         try
         {
+            if (!launcherProtected())
+                throw new InvalidOperationException("Capture exclusion is unavailable for the launcher.");
             Screen target = displays.SelectedIndex == 0 ? Screen.FromHandle(Handle)
                 : Screen.AllScreens.FirstOrDefault(screen => screen.DeviceName == displays.SelectedItem as string) ?? Screen.FromHandle(Handle);
             byte[] image = await WindowsFeatures.CaptureAsync(Handle, target.Bounds);
@@ -343,7 +371,7 @@ internal sealed partial class PrepWindow : Form
         preview.Image = null;
         screenshot = image;
         remove.Visible = remove.Enabled = image is not null;
-        attachmentRow.Height = image is null ? 0 : LogicalToDeviceUnits(110);
+        attachmentColumn.Width = image is null ? 0 : LogicalToDeviceUnits(104);
         attachment.Visible = image is not null;
         if (image is null) return;
         using var stream = new MemoryStream(image);

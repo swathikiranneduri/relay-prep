@@ -14,39 +14,39 @@ internal sealed partial class PrepWindow
     private static readonly Color Active = HighContrast ? SystemColors.WindowText : Color.FromArgb(138, 237, 200);
 
     private readonly Panel pageHost = new() { Dock = DockStyle.Fill };
-    private readonly Panel attachment = new() { Dock = DockStyle.Fill, Height = 104, Visible = false };
-    private readonly RowStyle attachmentRow = new(SizeType.Absolute, 0);
+    private readonly Panel attachment = new() { Dock = DockStyle.Fill, Visible = false };
+    private readonly ColumnStyle attachmentColumn = new(SizeType.Absolute, 0);
     private readonly List<Panel> pages = [];
     private readonly List<Button> pageButtons = [];
 
     private void BuildLayout()
     {
-        var root = Grid(1, FixedRow(62), FixedRow(53), FillRow(), FixedRow(38));
-        root.Padding = new Padding(24, 12, 24, 14);
+        var root = Grid(1, FixedRow(42), FixedRow(48), FillRow(), FixedRow(35));
+        root.Padding = new Padding(16, 9, 16, 10);
         var header = Grid(2, FillRow());
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         header.Controls.Add(new Label
         {
-            Text = "Relay Prep", AutoSize = true, ForeColor = Ink,
-            Font = new Font("Segoe UI", 23, FontStyle.Bold), Margin = new Padding(0, 2, 14, 8)
+            Text = "Session", AutoSize = true, ForeColor = Ink,
+            Font = new Font("Segoe UI", 17, FontStyle.Bold), Margin = new Padding(0, 0, 6, 2)
         }, 0, 0);
         var protection = Flow(captureStatus, shortcutStatus);
-        protection.Margin = new Padding(0, 5, 0, 8);
-        captureStatus.Padding = shortcutStatus.Padding = new Padding(10, 6, 10, 6);
+        protection.Margin = new Padding(0, 1, 0, 0);
+        captureStatus.Padding = shortcutStatus.Padding = new Padding(7, 3, 7, 3);
         captureStatus.BackColor = shortcutStatus.BackColor = Surface;
         header.Controls.Add(protection, 1, 0);
         root.Controls.Add(header, 0, 0);
 
-        var navigation = Grid(2, FillRow());
-        navigation.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        navigation.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        var navigation = Grid(1, FillRow());
+
+
         var pageActions = Flow();
         pageActions.Margin = new Padding(0, 0, 0, 8);
         navigation.Controls.Add(pageActions, 0, 0);
         pin.ForeColor = Muted;
-        pin.Margin = new Padding(0, 8, 0, 10);
-        navigation.Controls.Add(pin, 1, 0);
+        pin.Margin = new Padding(0, 8, 0, 0);
+
         root.Controls.Add(navigation, 0, 1);
         root.Controls.Add(pageHost, 0, 2);
         message.Dock = DockStyle.Fill;
@@ -56,7 +56,7 @@ internal sealed partial class PrepWindow
 
         AddPage("Session", SessionPage());
         AddPage("Résumé", ContextPage("Résumé", resume));
-        AddPage("Job description", ContextPage("Job description", job));
+        AddPage("Job", ContextPage("Job description", job));
         AddPage("Notes", ContextPage("Notes", notes));
         AddPage("Settings", SettingsPage());
         Controls.Add(root);
@@ -78,69 +78,67 @@ internal sealed partial class PrepWindow
 
     private Panel SessionPage()
     {
-        var session = new Panel { Dock = DockStyle.Fill };
-        var workspace = Grid(2, FillRow());
-        workspace.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 272));
-        workspace.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        var session = Card();
+        var workspace = Grid(1, FixedRow(33), FixedRow(43), FixedRow(69), FixedRow(35), FillRow(),
+            FixedRow(30), FixedRow(52), FixedRow(45), FixedRow(44));
 
-        var listen = Card();
-        listen.Margin = new Padding(0, 0, 14, 0);
-        var listening = Grid(1, FixedRow(44), FixedRow(30), FixedRow(39), FixedRow(48), FixedRow(36), FillRow());
-        listening.Controls.Add(Heading("Listen"), 0, 0);
-        listening.Controls.Add(Label("Microphone"), 0, 1);
-        StyleSelector(devices, "Microphone");
-        listening.Controls.Add(devices, 0, 2);
-        listening.Controls.Add(Flow(start, stop), 0, 3);
         var transcriptHeader = Grid(2, FillRow());
         transcriptHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         transcriptHeader.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        transcriptHeader.Controls.Add(Label("Transcript"), 0, 0);
+        transcriptHeader.Controls.Add(Heading("Transcript"), 0, 0);
         transcriptHeader.Controls.Add(micStatus, 1, 0);
-        listening.Controls.Add(transcriptHeader, 0, 4);
-        listening.Controls.Add(Editor(transcript, "Start the mic to see the transcript here."), 0, 5);
-        listen.Controls.Add(listening);
-        workspace.Controls.Add(listen, 0, 0);
+        workspace.Controls.Add(transcriptHeader, 0, 0);
 
-        var answerCard = Card();
-        var responding = Grid(1, FixedRow(44), FillRow(), FixedRow(30), FixedRow(62),
-            FixedRow(51), attachmentRow, FixedRow(51));
-        responding.Controls.Add(Heading("Answer"), 0, 0);
+        var audio = Grid(2, FillRow());
+        audio.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        audio.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        StyleSelector(devices, "Microphone");
+        devices.Margin = new Padding(0, 6, 10, 0);
+        audio.Controls.Add(devices, 0, 0);
+        audio.Controls.Add(Flow(start, stop), 1, 0);
+        workspace.Controls.Add(audio, 0, 1);
+        workspace.Controls.Add(Editor(transcript, "Start the mic to see the transcript here."), 0, 2);
+
+        var answerTitle = Heading("Answer");
+        answerTitle.Margin = new Padding(0, 4, 0, 0);
+        workspace.Controls.Add(answerTitle, 0, 3);
         chat.Font = new Font("Segoe UI", 12);
-        responding.Controls.Add(Editor(chat, "Generate an answer from the transcript, a question, or a screenshot."), 0, 1);
-        responding.Controls.Add(Label("Question (optional)"), 0, 2);
+        workspace.Controls.Add(Editor(chat, "Generate an answer from the transcript, a question, or a screenshot."), 0, 4);
+        workspace.Controls.Add(Label("Question (optional)"), 0, 5);
         question.PlaceholderText = "Type a question or use the latest transcript";
-        responding.Controls.Add(Editor(question), 0, 3);
-
-        var screenshotActions = Grid(2, FillRow());
-        screenshotActions.Margin = new Padding(0, 6, 0, 1);
-        screenshotActions.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 170));
-        screenshotActions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        StyleSelector(displays, "Display to capture");
-        displays.Margin = new Padding(0, 5, 8, 3);
-        screenshotActions.Controls.Add(displays, 0, 0);
-        capture.Text = "Capture screen";
-        screenshotActions.Controls.Add(Flow(capture, remove), 1, 0);
-        responding.Controls.Add(screenshotActions, 0, 4);
-        attachment.Margin = new Padding(0, 4, 0, 6);
+        var composer = Grid(2, FillRow());
+        composer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        composer.ColumnStyles.Add(attachmentColumn);
+        composer.Controls.Add(Editor(question), 0, 0);
+        attachment.Margin = new Padding(8, 0, 0, 0);
         preview.BackColor = Field;
         attachment.Controls.Add(preview);
-        responding.Controls.Add(attachment, 0, 5);
+        composer.Controls.Add(attachment, 1, 0);
+        workspace.Controls.Add(composer, 0, 6);
+
+        var captureTools = Grid(2, FillRow());
+        captureTools.Margin = new Padding(0, 5, 0, 0);
+        captureTools.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 170));
+        captureTools.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        StyleSelector(displays, "Display to capture");
+        displays.Margin = new Padding(0, 5, 8, 0);
+        captureTools.Controls.Add(displays, 0, 0);
+        capture.Text = "Capture screen";
+        captureTools.Controls.Add(Flow(capture, remove), 1, 0);
+        workspace.Controls.Add(captureTools, 0, 7);
 
         star.ForeColor = Ink;
         star.Margin = new Padding(4, 8, 12, 0);
         var answerActions = Grid(2, FillRow());
-        answerActions.Margin = new Padding(0, 6, 0, 0);
+        answerActions.Margin = new Padding(0, 4, 0, 0);
         answerActions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         answerActions.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         answerActions.Controls.Add(Flow(star, cancel), 0, 0);
         answerActions.Controls.Add(Flow(send), 1, 0);
-        responding.Controls.Add(answerActions, 0, 6);
-        answerCard.Controls.Add(responding);
-        workspace.Controls.Add(answerCard, 1, 0);
+        workspace.Controls.Add(answerActions, 0, 8);
         session.Controls.Add(workspace);
         return session;
     }
-
     private void ShowPage(int index)
     {
         pageHost.SuspendLayout();
@@ -169,7 +167,7 @@ internal sealed partial class PrepWindow
 
     private static Panel Card() => new()
     {
-        Dock = DockStyle.Fill, BackColor = Surface, Padding = new Padding(16),
+        Dock = DockStyle.Fill, BackColor = Surface, Padding = new Padding(12),
         Margin = Padding.Empty
     };
 
@@ -184,8 +182,7 @@ internal sealed partial class PrepWindow
         {
             var hint = Label(emptyText);
             hint.AutoSize = false;
-            hint.Dock = DockStyle.Top;
-            hint.Height = 64;
+            hint.Dock = DockStyle.Fill;
             hint.BackColor = Field;
             inset.Controls.Add(hint);
             editor.Visible = editor.TextLength != 0;
@@ -247,8 +244,8 @@ internal sealed partial class PrepWindow
 
     private static Label Heading(string text) => new()
     {
-        Text = text, AutoSize = true, ForeColor = Ink, Font = new Font("Segoe UI", 17, FontStyle.Bold),
-        Margin = new Padding(0, 0, 0, 7)
+        Text = text, AutoSize = true, ForeColor = Ink, Font = new Font("Segoe UI", 13, FontStyle.Bold),
+        Margin = new Padding(0, 0, 0, 3)
     };
 
     private static Button Button(string text, bool accent = false)
@@ -257,7 +254,7 @@ internal sealed partial class PrepWindow
         {
             Text = text, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
             FlatStyle = FlatStyle.Flat, BackColor = accent ? Accent : Surface,
-            ForeColor = accent ? AccentText : Ink, Padding = new Padding(11, 5, 11, 5),
+            ForeColor = accent ? AccentText : Ink, Padding = new Padding(9, 3, 9, 3),
             Margin = new Padding(0, 0, 6, 0), MinimumSize = new Size(0, 34)
         };
         button.FlatAppearance.BorderColor = accent ? Accent : Line;

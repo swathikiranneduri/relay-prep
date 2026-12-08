@@ -14,6 +14,7 @@ internal static class Checks
             Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
             int preview = Array.IndexOf(args, "--layout-preview");
             CheckWindow(preview >= 0 ? args[preview + 1] : null);
+            CheckLauncher();
         }
         CheckTransportAsync().GetAwaiter().GetResult();
     }
@@ -34,7 +35,7 @@ internal static class Checks
             window.ClientSize = size;
             Application.DoEvents();
             foreach (Button page in Descendants(window).OfType<Button>().Where(button =>
-                button.Visible && button.Text is "Session" or "Résumé" or "Job description" or "Notes" or "Settings"))
+                button.Visible && button.Text is "Session" or "Résumé" or "Job" or "Notes" or "Settings"))
             {
                 page.PerformClick();
                 Application.DoEvents();
@@ -50,7 +51,7 @@ internal static class Checks
                 if (page.Text == "Session")
                 {
                     RichTextBox answerBox = Descendants(window).OfType<RichTextBox>().Single(box => box.AccessibleName == "Generated answers");
-                    if (answerBox.Parent!.Height < window.LogicalToDeviceUnits(125))
+                    if (answerBox.Parent!.Height < window.LogicalToDeviceUnits(85))
                         layoutErrors.Add($"Answer pane too short at {size}: {answerBox.Parent.Height} pixels.");
                 }
             }
@@ -61,12 +62,60 @@ internal static class Checks
         if (previewPath is not null)
         {
             Descendants(window).OfType<Button>().Single(button => button.Text == "Session").PerformClick();
-            window.ClientSize = window.LogicalToDeviceUnits(new Size(1056, 690));
+            window.ClientSize = window.LogicalToDeviceUnits(new Size(658, 640));
             Application.DoEvents();
             using var image = new Bitmap(window.Width, window.Height);
             window.DrawToBitmap(image, new Rectangle(Point.Empty, image.Size));
             image.Save(previewPath);
         }
+    }
+
+    private static void CheckLauncher()
+    {
+        Color baseline = Color.FromArgb(38, 119, 217);
+        using var background = new Form
+        {
+            FormBorderStyle = FormBorderStyle.None, StartPosition = FormStartPosition.Manual,
+            Bounds = Screen.FromPoint(Cursor.Position).WorkingArea, BackColor = baseline, ShowInTaskbar = false
+        };
+        background.Show();
+        using var launcher = new PrepLauncher(startTransparent: true);
+        launcher.Show();
+        Application.DoEvents();
+        Require(WindowsFeatures.IsProtected(launcher.Handle), "The launcher retains capture exclusion.");
+        Console.WriteLine($"Launcher opacity: {launcher.Opacity:F2}.");
+        Descendants(launcher).OfType<Button>().Single(button => button.Text == "Open session").PerformClick();
+        Application.DoEvents();
+        var session = Application.OpenForms.OfType<PrepWindow>().Single();
+        Require(session.Visible && WindowsFeatures.IsProtected(session.Handle), "Opening a session shows a second protected window.");
+        Console.WriteLine($"Session opacity: {session.Opacity:F2}.");
+        CheckCapturePixel(launcher, baseline);
+        CheckCapturePixel(session, baseline);
+        session.SetAppearance(false);
+        Require(session.Opacity == 1 && WindowsFeatures.IsProtected(session.Handle), "Dark mode retains capture exclusion.");
+        CheckCapturePixel(session, baseline);
+        session.SetAppearance(true);
+        Require(WindowsFeatures.IsProtected(session.Handle), "Switching back to Transparent retains capture exclusion.");
+        session.Close();
+        Require(launcher.Visible, "Closing a session returns to the launcher.");
+        launcher.Close();
+    }
+
+    private static void CheckCapturePixel(Form window, Color expected)
+    {
+        var point = new Point(window.Left + window.Width / 2, window.Top + window.Height / 2);
+        var capture = WindowsFeatures.CaptureAsync(window.Handle, new Rectangle(point, new Size(1, 1)));
+        long deadline = Environment.TickCount64 + 5_000;
+        while (!capture.IsCompleted && Environment.TickCount64 < deadline)
+        {
+            Application.DoEvents();
+            Thread.Sleep(10);
+        }
+        Require(capture.IsCompleted, "The desktop capture completed.");
+        using var bytes = new MemoryStream(capture.GetAwaiter().GetResult());
+        using var image = new Bitmap(bytes);
+        Require(image.GetPixel(0, 0).ToArgb() == expected.ToArgb(),
+            $"{window.Text} at {window.Opacity:P0} opacity is absent from the local capture over a blue baseline.");
     }
 
     private static IEnumerable<Control> Descendants(Control parent)
