@@ -11,7 +11,7 @@ internal static class Program
             return;
         }
         ApplicationConfiguration.Initialize();
-        using var window = new PrepLauncher();
+        using var window = new PrepWindow();
         Application.Run(window);
     }
 }

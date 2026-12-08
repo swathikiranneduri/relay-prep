@@ -15,6 +15,7 @@ internal sealed class PlatformClient(HttpClient http)
     {
         using var body = new MultipartFormDataContent();
         body.Add(new StringContent("gpt-transcribe"), "model");
+        body.Add(new StringContent("json"), "response_format");
         using var file = new ByteArrayContent(wav);
         file.Headers.ContentType = new("audio/wav");
         body.Add(file, "file", "microphone.wav");
@@ -92,7 +93,8 @@ internal sealed class PlatformClient(HttpClient http)
         {
             HttpStatusCode.Unauthorized => "OpenAI rejected the API key. Check it in Settings.",
             HttpStatusCode.TooManyRequests => "OpenAI hit a rate or quota limit. Check your Platform usage and billing.",
-            HttpStatusCode.Forbidden => "The API project does not have access to this model or endpoint.",
+            HttpStatusCode.Forbidden or HttpStatusCode.NotFound => "The API project could not access the OpenAI model or endpoint.",
+            HttpStatusCode.BadRequest => "OpenAI rejected the request. Check that the selected API project has model access.",
             _ => $"OpenAI returned HTTP {(int)response.StatusCode}."
         };
         throw new InvalidOperationException(message);

@@ -12,9 +12,10 @@ internal static class Checks
         if (!args.Contains("--network-only"))
         {
             Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+            if (args.Contains("--probe-device")) CheckNativeInput();
             int preview = Array.IndexOf(args, "--layout-preview");
             CheckWindow(preview >= 0 ? args[preview + 1] : null);
-            CheckLauncher();
+            CheckAppearance();
         }
         CheckTransportAsync().GetAwaiter().GetResult();
     }
@@ -35,7 +36,7 @@ internal static class Checks
             window.ClientSize = size;
             Application.DoEvents();
             foreach (Button page in Descendants(window).OfType<Button>().Where(button =>
-                button.Visible && button.Text is "Session" or "Résumé" or "Job" or "Notes" or "Settings"))
+                button.Visible && button.Text is "Session" or "Resume" or "Job" or "Notes" or "Settings"))
             {
                 page.PerformClick();
                 Application.DoEvents();
@@ -51,6 +52,10 @@ internal static class Checks
                 if (page.Text == "Session")
                 {
                     RichTextBox answerBox = Descendants(window).OfType<RichTextBox>().Single(box => box.AccessibleName == "Generated answers");
+                    RichTextBox transcriptBox = Descendants(window).OfType<RichTextBox>().Single(box => box.AccessibleName == "Recent microphone transcript");
+                    if (transcriptBox.Parent!.RectangleToScreen(transcriptBox.Parent.ClientRectangle).Right >=
+                        answerBox.Parent!.RectangleToScreen(answerBox.Parent.ClientRectangle).Left)
+                        layoutErrors.Add($"Transcript and answer panes are not side by side at {size}.");
                     if (answerBox.Parent!.Height < window.LogicalToDeviceUnits(85))
                         layoutErrors.Add($"Answer pane too short at {size}: {answerBox.Parent.Height} pixels.");
                 }
@@ -62,7 +67,7 @@ internal static class Checks
         if (previewPath is not null)
         {
             Descendants(window).OfType<Button>().Single(button => button.Text == "Session").PerformClick();
-            window.ClientSize = window.LogicalToDeviceUnits(new Size(658, 640));
+            window.ClientSize = window.LogicalToDeviceUnits(new Size(1040, 630));
             Application.DoEvents();
             using var image = new Bitmap(window.Width, window.Height);
             window.DrawToBitmap(image, new Rectangle(Point.Empty, image.Size));
@@ -70,35 +75,45 @@ internal static class Checks
         }
     }
 
-    private static void CheckLauncher()
+    private static void CheckAppearance()
     {
         Color baseline = Color.FromArgb(38, 119, 217);
         using var background = new Form
         {
             FormBorderStyle = FormBorderStyle.None, StartPosition = FormStartPosition.Manual,
-            Bounds = Screen.FromPoint(Cursor.Position).WorkingArea, BackColor = baseline, ShowInTaskbar = false
+            Bounds = Screen.FromPoint(Cursor.Position).WorkingArea, BackColor = baseline, ShowInTaskbar = false,
+            TopMost = true
         };
         background.Show();
-        using var launcher = new PrepLauncher(startTransparent: true);
-        launcher.Show();
+        using var window = new PrepWindow(startTransparent: true);
+        window.StartPosition = FormStartPosition.Manual;
+        window.Location = background.Location;
+        window.Show();
+        background.Bounds = Screen.FromHandle(window.Handle).WorkingArea;
+        background.Refresh();
+        background.BringToFront();
+        window.BringToFront();
         Application.DoEvents();
-        Require(WindowsFeatures.IsProtected(launcher.Handle), "The launcher retains capture exclusion.");
-        Console.WriteLine($"Launcher opacity: {launcher.Opacity:F2}.");
-        Descendants(launcher).OfType<Button>().Single(button => button.Text == "Open session").PerformClick();
-        Application.DoEvents();
-        var session = Application.OpenForms.OfType<PrepWindow>().Single();
-        Require(session.Visible && WindowsFeatures.IsProtected(session.Handle), "Opening a session shows a second protected window.");
-        Console.WriteLine($"Session opacity: {session.Opacity:F2}.");
-        CheckCapturePixel(launcher, baseline);
-        CheckCapturePixel(session, baseline);
-        session.SetAppearance(false);
-        Require(session.Opacity == 1 && WindowsFeatures.IsProtected(session.Handle), "Dark mode retains capture exclusion.");
-        CheckCapturePixel(session, baseline);
-        session.SetAppearance(true);
-        Require(WindowsFeatures.IsProtected(session.Handle), "Switching back to Transparent retains capture exclusion.");
-        session.Close();
-        Require(launcher.Visible, "Closing a session returns to the launcher.");
-        launcher.Close();
+        Require(Application.OpenForms.OfType<PrepWindow>().Count() == 1, "Relay Prep uses one workspace window.");
+        Require(WindowsFeatures.IsProtected(window.Handle), "Transparent mode retains capture exclusion.");
+        CheckCapturePixel(window, baseline);
+        window.SetAppearance(false);
+        Require(window.Opacity == 1 && WindowsFeatures.IsProtected(window.Handle), "Dark mode retains capture exclusion.");
+        CheckCapturePixel(window, baseline);
+    }
+
+    private static void CheckNativeInput()
+    {
+        var device = Microphone.Devices().FirstOrDefault();
+        if (device is null)
+        {
+            Console.WriteLine("No Windows audio devices are available in the test environment.");
+            return;
+        }
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+        int buffers = 0;
+        Microphone.Record(device.Id, () => { }, _ => buffers++, onChunk: null, timeout.Token);
+        Require(buffers > 0, "Windows delivered audio buffers for the default input. No audio was saved or sent.");
     }
 
     private static void CheckCapturePixel(Form window, Color expected)
@@ -114,8 +129,9 @@ internal static class Checks
         Require(capture.IsCompleted, "The desktop capture completed.");
         using var bytes = new MemoryStream(capture.GetAwaiter().GetResult());
         using var image = new Bitmap(bytes);
-        Require(image.GetPixel(0, 0).ToArgb() == expected.ToArgb(),
-            $"{window.Text} at {window.Opacity:P0} opacity is absent from the local capture over a blue baseline.");
+        Color captured = image.GetPixel(0, 0);
+        Require(captured.ToArgb() == expected.ToArgb(),
+            $"{window.Text} at {window.Opacity:P0} opacity returns the baseline in local capture (captured #{captured.ToArgb():X8}, expected #{expected.ToArgb():X8}).");
     }
 
     private static IEnumerable<Control> Descendants(Control parent)
@@ -135,6 +151,14 @@ internal static class Checks
             BinaryPrimitives.ReadInt32LittleEndian(wave.AsSpan(24)) == 16000 &&
             BinaryPrimitives.ReadInt32LittleEndian(wave.AsSpan(40)) == pcm.Length &&
             wave.AsSpan(44).SequenceEqual(pcm), "WAV header and payload match 16 kHz PCM.");
+        byte[] stereo = Microphone.ToWave(pcm, 48000, 2);
+        Require(BinaryPrimitives.ReadInt16LittleEndian(stereo.AsSpan(22)) == 2 &&
+            BinaryPrimitives.ReadInt32LittleEndian(stereo.AsSpan(24)) == 48000 &&
+            BinaryPrimitives.ReadInt32LittleEndian(stereo.AsSpan(28)) == 192000 &&
+            BinaryPrimitives.ReadInt16LittleEndian(stereo.AsSpan(32)) == 4,
+            "WAV metadata matches a fallback stereo input.");
+        Require(Microphone.Peak([0, 0]) == 0 && Microphone.Peak([0, 128]) == 32768 &&
+            Microphone.Peak([25, 0]) >= Microphone.SignalThreshold, "Level measurement distinguishes quiet input from silence.");
 
         using var handler = new FakeOpenAi();
         using var http = new HttpClient(handler);

@@ -9,6 +9,8 @@ internal sealed partial class PrepWindow : Form
     private readonly ComboBox devices = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill };
     private readonly ComboBox displays = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill };
     private readonly Label micStatus = Label("Mic off");
+    private readonly Label transcriptionStatus = Label("Transcription idle");
+    private readonly SignalMeter inputLevel = new() { Dock = DockStyle.Fill, AccessibleName = "Microphone input level" };
     private readonly Label captureStatus = Label("Checking capture exclusion…");
     private readonly Label shortcutStatus = Label("Checking Ctrl+Enter…");
     private readonly Label message = Label("");
@@ -23,6 +25,8 @@ internal sealed partial class PrepWindow : Form
     private readonly CheckBox pin = new() { Text = "Always on top", AutoSize = true };
     private readonly PictureBox preview = new() { Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom, BackColor = Surface };
     private readonly Button start = Button("Start mic", accent: true);
+    private readonly Button testMic = Button("Test mic");
+    private readonly Button refreshMic = Button("Refresh");
     private readonly Button stop = Button("Stop mic");
     private readonly Button send = Button("Generate", accent: true);
     private readonly Button capture = Button("Capture");
@@ -38,16 +42,17 @@ internal sealed partial class PrepWindow : Form
     private string? key;
     private bool hotkey;
     private bool transparent;
-    private readonly Func<bool> launcherProtected;
+    private static readonly string AppearancePath = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RelayPrep", "appearance");
 
-    internal PrepWindow(bool transparent = false, Func<bool>? launcherProtected = null)
+    internal PrepWindow(bool? startTransparent = null)
     {
-        this.transparent = transparent;
-        this.launcherProtected = launcherProtected ?? (() => true);
+        try { transparent = startTransparent ?? (File.Exists(AppearancePath) && File.ReadAllText(AppearancePath) == "transparent"); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { transparent = false; }
         api = new(http);
-        Text = "Relay Prep · Session";
+        Text = "Relay Prep";
         Icon = SystemIcons.Application;
-        FormBorderStyle = FormBorderStyle.SizableToolWindow;
+        FormBorderStyle = FormBorderStyle.Sizable;
         BackColor = Background;
         ForeColor = Ink;
         Font = new Font("Segoe UI", 10);
@@ -65,9 +70,11 @@ internal sealed partial class PrepWindow : Form
             http.Dispose();
         };
         start.Click += async (_, _) => await StartMicAsync();
+        testMic.Click += async (_, _) => await StartMicAsync(testOnly: true);
+        refreshMic.Click += (_, _) => RefreshMicrophones();
         stop.Click += (_, _) =>
         {
-            micStatus.Text = "Finishing transcription…";
+            micStatus.Text = "Stopping mic";
             stop.Enabled = false;
             recording?.Cancel();
         };
@@ -78,9 +85,7 @@ internal sealed partial class PrepWindow : Form
         pin.CheckedChanged += (_, _) => TopMost = pin.Checked;
         question.AccessibleName = "Optional typed question";
 
-        foreach (var device in Microphone.Devices()) devices.Items.Add(device);
-        if (devices.Items.Count > 0) devices.SelectedIndex = 0;
-        else { start.Enabled = false; micStatus.Text = "No microphone found"; }
+        RefreshMicrophones();
         displays.Items.Add("Relay Prep display");
         foreach (Screen screen in Screen.AllScreens) displays.Items.Add(screen.DeviceName);
         displays.SelectedIndex = 0;
@@ -97,8 +102,8 @@ internal sealed partial class PrepWindow : Form
         BuildLayout();
         PerformAutoScale();
         Rectangle screen = Screen.FromPoint(Location).WorkingArea;
-        MinimumSize = LimitToScreen(LogicalToDeviceUnits(new Size(620, 660)), screen.Size);
-        Size preferred = LimitToScreen(SizeFromClientSize(LogicalToDeviceUnits(new Size(658, 640))), screen.Size);
+        MinimumSize = LimitToScreen(LogicalToDeviceUnits(new Size(875, 580)), screen.Size);
+        Size preferred = LimitToScreen(SizeFromClientSize(LogicalToDeviceUnits(new Size(1040, 630))), screen.Size);
         Size = preferred;
         ResumeLayout(performLayout: true);
         Location = new Point(Math.Clamp(Left, screen.Left, screen.Right - Width),
@@ -126,12 +131,27 @@ internal sealed partial class PrepWindow : Form
         if (wasVisible) Show();
     }
 
+    private void ChangeAppearance()
+    {
+        SetAppearance(!transparent);
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(AppearancePath)!);
+            File.WriteAllText(AppearancePath, transparent ? "transparent" : "dark");
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            message.Text = "Windows could not save the appearance preference.";
+        }
+    }
+
     private void ApplyAppearance()
     {
         bool protectedWindow = WindowsFeatures.ApplyAppearance(this, transparent && !SystemInformation.HighContrast, .89);
         captureStatus.Text = protectedWindow ? "Capture exclusion on" : "Capture exclusion unavailable";
         captureStatus.ForeColor = protectedWindow ? Active : Ink;
         capture.Enabled = protectedWindow;
+        appearance.Text = Opacity < 1 ? "Transparent" : "Dark";
     }
 
     protected override void OnHandleDestroyed(EventArgs e)
@@ -246,23 +266,51 @@ internal sealed partial class PrepWindow : Form
         return Limit(string.Join(Environment.NewLine, paragraphs), 24_000);
     }
 
-    private async Task StartMicAsync()
+    private void RefreshMicrophones()
     {
-        if (recording is not null || devices.SelectedItem is not MicrophoneDevice device || !TryKey(out string currentKey))
-            return;
+        string? selected = (devices.SelectedItem as MicrophoneDevice)?.Name;
+        var inputs = Microphone.Devices().ToArray();
+        devices.Items.Clear();
+        devices.Items.AddRange(inputs);
+        if (inputs.Length > 0)
+            devices.SelectedIndex = Math.Max(0, Array.FindIndex(inputs, input => input.Name == selected));
+        start.Enabled = testMic.Enabled = inputs.Length > 0;
+        micStatus.Text = inputs.Length > 0 ? "Mic off" : "No input found";
+    }
+
+    private async Task StartMicAsync(bool testOnly = false)
+    {
+        if (recording is not null || devices.SelectedItem is not MicrophoneDevice device) return;
+        string currentKey = "";
+        if (!testOnly && !TryKey(out currentKey)) return;
         using var session = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        if (testOnly) session.CancelAfter(TimeSpan.FromSeconds(7));
         recording = session;
-        start.Enabled = devices.Enabled = false;
+        start.Enabled = devices.Enabled = refreshMic.Enabled = testMic.Enabled = false;
         stop.Enabled = true;
-        micStatus.Text = "Starting mic…";
+        micStatus.Text = "Opening input";
+        transcriptionStatus.Text = testOnly ? "Local mic test" : "Waiting for audio";
+        message.Text = testOnly ? "Speak normally for a few seconds. This test stays on your PC." : "";
+        int largestPeak = 0;
         var audio = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(5) { FullMode = BoundedChannelFullMode.DropOldest });
         Task producer = Task.Run(() =>
         {
             try
             {
                 Microphone.Record(device.Id,
-                    () => Post(() => { if (!session.IsCancellationRequested) micStatus.Text = "Recording"; }),
-                    wav => audio.Writer.TryWrite(wav), session.Token);
+                    () => Post(() => { if (!session.IsCancellationRequested) micStatus.Text = "Listening"; }),
+                    peak =>
+                    {
+                        largestPeak = Math.Max(largestPeak, peak);
+                        bool signal = largestPeak >= Microphone.SignalThreshold;
+                        Post(() =>
+                        {
+                            if (session.IsCancellationRequested) return;
+                            inputLevel.SetLevel(peak == 0 ? 0 : Math.Clamp((int)((20 * Math.Log10(peak / 32768.0) + 65) / .65), 0, 100));
+                            micStatus.Text = signal ? "Input detected" : "No signal yet";
+                        });
+                    },
+                    testOnly ? null : wav => audio.Writer.TryWrite(wav), session.Token);
             }
             finally { audio.Writer.TryComplete(); }
         });
@@ -270,7 +318,9 @@ internal sealed partial class PrepWindow : Form
         {
             await foreach (byte[] wav in audio.Reader.ReadAllAsync(lifetime.Token))
             {
+                transcriptionStatus.Text = "Transcribing audio";
                 string line = await api.TranscribeAsync(currentKey, wav, lifetime.Token);
+                transcriptionStatus.Text = line.Length > 0 ? "Transcript received" : "No speech recognized";
                 if (line.Length > 0)
                 {
                     string text = transcript.Text + (transcript.TextLength == 0 ? "" : Environment.NewLine) + line;
@@ -280,9 +330,27 @@ internal sealed partial class PrepWindow : Form
                 }
             }
             await producer;
+            if (testOnly)
+            {
+                transcriptionStatus.Text = largestPeak >= Microphone.SignalThreshold ? "Mic test passed" : "Mic test: no signal";
+                message.Text = largestPeak >= Microphone.SignalThreshold ? "Windows received audio from the selected microphone."
+                    : "Windows opened the microphone but received no audible signal. Check mute or select another input.";
+            }
+            else if (largestPeak < Microphone.SignalThreshold)
+            {
+                transcriptionStatus.Text = "No signal";
+                message.Text = "The input opened but was silent. Run Test mic or select a different device.";
+            }
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
-        catch (Exception error) { if (!IsDisposed) message.Text = Failure(error); }
+        catch (Exception error)
+        {
+            if (!IsDisposed)
+            {
+                transcriptionStatus.Text = testOnly ? "Mic test failed" : "Transcription stopped";
+                message.Text = Failure(error);
+            }
+        }
         finally
         {
             await session.CancelAsync();
@@ -291,8 +359,9 @@ internal sealed partial class PrepWindow : Form
             if (!IsDisposed)
             {
                 micStatus.Text = "Mic off";
+                inputLevel.SetLevel(0);
                 stop.Enabled = false;
-                start.Enabled = devices.Enabled = true;
+                start.Enabled = devices.Enabled = refreshMic.Enabled = testMic.Enabled = true;
             }
         }
     }
@@ -352,8 +421,6 @@ internal sealed partial class PrepWindow : Form
         capture.Enabled = false;
         try
         {
-            if (!launcherProtected())
-                throw new InvalidOperationException("Capture exclusion is unavailable for the launcher.");
             Screen target = displays.SelectedIndex == 0 ? Screen.FromHandle(Handle)
                 : Screen.AllScreens.FirstOrDefault(screen => screen.DeviceName == displays.SelectedItem as string) ?? Screen.FromHandle(Handle);
             byte[] image = await WindowsFeatures.CaptureAsync(Handle, target.Bounds);

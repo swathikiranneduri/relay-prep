@@ -9,11 +9,11 @@ internal sealed record MicrophoneDevice(uint Id, string Name)
 
 internal static class Microphone
 {
-    private const int SampleRate = 16000;
-    private const int BytesPerSecond = SampleRate * 2;
-    private const int ChunkBytes = BytesPerSecond * 3;
-    private const int BufferBytes = BytesPerSecond / 5;
+    internal const int SignalThreshold = 12;
     private const uint Done = 1;
+    private const uint CallbackEvent = 0x00050000;
+    private const uint BadFormat = 32;
+    private static readonly int[] SampleRates = [16000, 48000, 44100, 32000];
     private static readonly uint HeaderSize = (uint)Marshal.SizeOf<Header>();
 
     internal static IEnumerable<MicrophoneDevice> Devices()
@@ -27,19 +27,22 @@ internal static class Microphone
         }
     }
 
-    internal static void Record(uint device, Action started, Action<byte[]> onChunk, CancellationToken token)
+    internal static void Record(uint device, Action started, Action<int> onLevel,
+        Action<byte[]>? onChunk, CancellationToken token)
     {
-        var format = new Format { Tag = 1, Channels = 1, SamplesPerSecond = SampleRate,
-            AverageBytesPerSecond = BytesPerSecond, BlockAlign = 2, BitsPerSample = 16 };
-        Check(waveInOpen(out IntPtr handle, device, ref format, 0, 0, 0));
+        using var audioReady = new AutoResetEvent(false);
+        var (handle, sampleRate, channels) = Open(device, audioReady.SafeWaitHandle.DangerousGetHandle());
+        WaitHandle[] wake = [audioReady, token.WaitHandle];
+        int bytesPerSecond = sampleRate * channels * 2;
         var buffers = new List<AudioBuffer>();
         using var pending = new MemoryStream();
+        int peak = 0;
         int nextBuffer = 0;
         try
         {
             for (int index = 0; index < 4; index++)
             {
-                var buffer = new AudioBuffer();
+                var buffer = new AudioBuffer(bytesPerSecond / 5);
                 buffers.Add(buffer);
                 Check(waveInPrepareHeader(handle, buffer.Pointer, HeaderSize));
                 buffer.Prepared = true;
@@ -47,19 +50,23 @@ internal static class Microphone
             }
             Check(waveInStart(handle));
             started();
+            long lastBuffer = Environment.TickCount64;
             while (!token.IsCancellationRequested)
             {
                 var buffer = buffers[nextBuffer];
                 var header = Marshal.PtrToStructure<Header>(buffer.Pointer);
                 if ((header.Flags & Done) == 0)
                 {
-                    token.WaitHandle.WaitOne(30);
+                    if (Environment.TickCount64 - lastBuffer > 4_000)
+                        throw new InvalidOperationException("Windows opened the microphone but delivered no audio. Try another input or check Windows microphone access.");
+                    WaitHandle.WaitAny(wake, 120);
                     continue;
                 }
                 Append(header);
+                lastBuffer = Environment.TickCount64;
                 Check(waveInAddBuffer(handle, buffer.Pointer, HeaderSize));
                 nextBuffer = (nextBuffer + 1) % buffers.Count;
-                if (pending.Length >= ChunkBytes) Emit();
+                if (pending.Length >= bytesPerSecond * 2) Emit();
             }
             Check(waveInReset(handle));
             for (int offset = 0; offset < buffers.Count; offset++)
@@ -82,26 +89,47 @@ internal static class Microphone
             if (header.BytesRecorded == 0) return;
             var pcm = new byte[header.BytesRecorded];
             Marshal.Copy(header.Data, pcm, 0, pcm.Length);
+            int bufferPeak = Peak(pcm);
+            onLevel(bufferPeak);
+            if (onChunk is null) return;
+            peak = Math.Max(peak, bufferPeak);
             pending.Write(pcm);
         }
 
         void Emit()
         {
-            var pcm = pending.ToArray();
+            if (onChunk is not null && pending.Length >= bytesPerSecond / 4 && peak >= SignalThreshold)
+                onChunk(ToWave(pending.ToArray(), sampleRate, channels));
             pending.SetLength(0);
-            if (pcm.Length < BytesPerSecond / 4 || !ContainsSound(pcm)) return;
-            onChunk(ToWave(pcm));
+            peak = 0;
         }
     }
 
-    private static bool ContainsSound(byte[] pcm)
+    private static (IntPtr Handle, int SampleRate, int Channels) Open(uint device, IntPtr signal)
     {
-        for (int index = 0; index + 1 < pcm.Length; index += 2)
-            if (Math.Abs((int)BitConverter.ToInt16(pcm, index)) > 110) return true;
-        return false;
+        foreach (int channels in new[] { 1, 2 })
+        {
+            foreach (int rate in SampleRates)
+            {
+                var format = new Format { Tag = 1, Channels = (ushort)channels, SamplesPerSecond = (uint)rate,
+                    AverageBytesPerSecond = (uint)(rate * channels * 2), BlockAlign = (ushort)(channels * 2), BitsPerSample = 16 };
+                uint result = waveInOpen(out IntPtr handle, (UIntPtr)device, ref format, signal, 0, CallbackEvent);
+                if (result == 0) return (handle, rate, channels);
+                if (result != BadFormat) Check(result);
+            }
+        }
+        throw new InvalidOperationException("This microphone rejected the available PCM formats. Select another Windows input.");
     }
 
-    internal static byte[] ToWave(byte[] pcm)
+    internal static int Peak(byte[] pcm)
+    {
+        int maximum = 0;
+        for (int index = 0; index + 1 < pcm.Length; index += 2)
+            maximum = Math.Max(maximum, Math.Abs((int)BitConverter.ToInt16(pcm, index)));
+        return maximum;
+    }
+
+    internal static byte[] ToWave(byte[] pcm, int sampleRate = 16000, int channels = 1)
     {
         using var output = new MemoryStream();
         using var writer = new BinaryWriter(output);
@@ -110,10 +138,10 @@ internal static class Microphone
         writer.Write("WAVEfmt "u8);
         writer.Write(16);
         writer.Write((short)1);
-        writer.Write((short)1);
-        writer.Write(SampleRate);
-        writer.Write(BytesPerSecond);
-        writer.Write((short)2);
+        writer.Write((short)channels);
+        writer.Write(sampleRate);
+        writer.Write(sampleRate * channels * 2);
+        writer.Write((short)(channels * 2));
         writer.Write((short)16);
         writer.Write("data"u8);
         writer.Write(pcm.Length);
@@ -131,12 +159,13 @@ internal static class Microphone
     {
         internal IntPtr Pointer { get; }
         internal bool Prepared { get; set; }
-        private readonly IntPtr data = Marshal.AllocHGlobal(BufferBytes);
+        private readonly IntPtr data;
 
-        internal AudioBuffer()
+        internal AudioBuffer(int bufferBytes)
         {
+            data = Marshal.AllocHGlobal(bufferBytes);
             Pointer = Marshal.AllocHGlobal((int)HeaderSize);
-            Marshal.StructureToPtr(new Header { Data = data, BufferLength = BufferBytes }, Pointer, false);
+            Marshal.StructureToPtr(new Header { Data = data, BufferLength = (uint)bufferBytes }, Pointer, false);
         }
         public void Dispose()
         {
@@ -176,7 +205,7 @@ internal static class Microphone
 
     [DllImport("winmm.dll")] private static extern uint waveInGetNumDevs();
     [DllImport("winmm.dll", CharSet = CharSet.Unicode)] private static extern uint waveInGetDevCaps(UIntPtr id, out DeviceCaps caps, uint size);
-    [DllImport("winmm.dll")] private static extern uint waveInOpen(out IntPtr device, uint id, ref Format format, IntPtr callback, IntPtr instance, uint flags);
+    [DllImport("winmm.dll")] private static extern uint waveInOpen(out IntPtr device, UIntPtr id, ref Format format, IntPtr callback, IntPtr instance, uint flags);
     [DllImport("winmm.dll")] private static extern uint waveInPrepareHeader(IntPtr device, IntPtr header, uint size);
     [DllImport("winmm.dll")] private static extern uint waveInUnprepareHeader(IntPtr device, IntPtr header, uint size);
     [DllImport("winmm.dll")] private static extern uint waveInAddBuffer(IntPtr device, IntPtr header, uint size);

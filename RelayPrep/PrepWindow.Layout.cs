@@ -1,16 +1,18 @@
+using System.Drawing.Drawing2D;
+
 namespace RelayPrep;
 
 internal sealed partial class PrepWindow
 {
     private static readonly bool HighContrast = SystemInformation.HighContrast;
-    private static readonly Color Background = HighContrast ? SystemColors.Window : Color.FromArgb(17, 20, 31);
-    private static readonly Color Surface = HighContrast ? SystemColors.Window : Color.FromArgb(27, 32, 48);
-    private static readonly Color Field = HighContrast ? SystemColors.Window : Color.FromArgb(21, 25, 39);
-    private static readonly Color Ink = HighContrast ? SystemColors.WindowText : Color.FromArgb(244, 246, 255);
-    private static readonly Color Muted = HighContrast ? SystemColors.WindowText : Color.FromArgb(178, 190, 213);
-    private static readonly Color Line = HighContrast ? SystemColors.WindowText : Color.FromArgb(68, 77, 104);
-    private static readonly Color Accent = HighContrast ? SystemColors.Highlight : Color.FromArgb(191, 182, 255);
-    private static readonly Color AccentText = HighContrast ? SystemColors.HighlightText : Color.FromArgb(27, 18, 58);
+    private static readonly Color Background = HighContrast ? SystemColors.Window : Color.FromArgb(16, 21, 27);
+    private static readonly Color Surface = HighContrast ? SystemColors.Window : Color.FromArgb(26, 34, 43);
+    private static readonly Color Field = HighContrast ? SystemColors.Window : Color.FromArgb(18, 25, 33);
+    private static readonly Color Ink = HighContrast ? SystemColors.WindowText : Color.FromArgb(241, 246, 249);
+    private static readonly Color Muted = HighContrast ? SystemColors.WindowText : Color.FromArgb(174, 191, 204);
+    private static readonly Color Line = HighContrast ? SystemColors.WindowText : Color.FromArgb(58, 75, 91);
+    private static readonly Color Accent = HighContrast ? SystemColors.Highlight : Color.FromArgb(115, 232, 199);
+    private static readonly Color AccentText = HighContrast ? SystemColors.HighlightText : Color.FromArgb(12, 40, 35);
     private static readonly Color Active = HighContrast ? SystemColors.WindowText : Color.FromArgb(138, 237, 200);
 
     private readonly Panel pageHost = new() { Dock = DockStyle.Fill };
@@ -19,50 +21,51 @@ internal sealed partial class PrepWindow
     private readonly List<Panel> pages = [];
     private readonly List<Button> pageButtons = [];
 
+    private readonly Button appearance = Button("Dark");
+
     private void BuildLayout()
     {
-        var root = Grid(1, FixedRow(42), FixedRow(48), FillRow(), FixedRow(35));
-        root.Padding = new Padding(16, 9, 16, 10);
+        var root = Grid(1, FixedRow(62), FixedRow(52), FillRow(), FixedRow(38));
+        root.Padding = new Padding(22, 12, 22, 10);
         var header = Grid(2, FillRow());
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         header.Controls.Add(new Label
         {
-            Text = "Session", AutoSize = true, ForeColor = Ink,
-            Font = new Font("Segoe UI", 17, FontStyle.Bold), Margin = new Padding(0, 0, 6, 2)
+            Text = "Relay Prep", AutoSize = true, ForeColor = Ink,
+            Font = new Font("Segoe UI", 23, FontStyle.Bold), Margin = new Padding(0, 1, 10, 5)
         }, 0, 0);
-        var protection = Flow(captureStatus, shortcutStatus);
-        protection.Margin = new Padding(0, 1, 0, 0);
-        captureStatus.Padding = shortcutStatus.Padding = new Padding(7, 3, 7, 3);
+        var status = Flow(captureStatus, shortcutStatus);
+        status.Margin = new Padding(0, 9, 0, 0);
+        captureStatus.Padding = shortcutStatus.Padding = new Padding(10, 5, 10, 5);
         captureStatus.BackColor = shortcutStatus.BackColor = Surface;
-        header.Controls.Add(protection, 1, 0);
+        header.Controls.Add(status, 1, 0);
         root.Controls.Add(header, 0, 0);
 
-        var navigation = Grid(1, FillRow());
-
-
+        var navigation = Grid(2, FillRow());
+        navigation.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        navigation.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         var pageActions = Flow();
-        pageActions.Margin = new Padding(0, 0, 0, 8);
         navigation.Controls.Add(pageActions, 0, 0);
-        pin.ForeColor = Muted;
-        pin.Margin = new Padding(0, 8, 0, 0);
-
+        appearance.AccessibleName = "Switch between Dark and Transparent appearance";
+        appearance.Click += (_, _) => ChangeAppearance();
+        navigation.Controls.Add(Flow(appearance), 1, 0);
         root.Controls.Add(navigation, 0, 1);
         root.Controls.Add(pageHost, 0, 2);
         message.Dock = DockStyle.Fill;
-        message.Margin = new Padding(0, 12, 0, 0);
-        message.MinimumSize = new Size(0, 22);
+        message.Margin = new Padding(0, 10, 0, 0);
+        message.AutoEllipsis = true;
         root.Controls.Add(message, 0, 3);
 
         AddPage("Session", SessionPage());
-        AddPage("Résumé", ContextPage("Résumé", resume));
+        AddPage("Resume", ContextPage("Resume", resume));
         AddPage("Job", ContextPage("Job description", job));
         AddPage("Notes", ContextPage("Notes", notes));
         AddPage("Settings", SettingsPage());
         Controls.Add(root);
         ShowPage(0);
 
-        micStatus.TextChanged += (_, _) => micStatus.ForeColor = micStatus.Text == "Recording" ? Active : Muted;
+        micStatus.TextChanged += (_, _) => micStatus.ForeColor = micStatus.Text == "Input detected" ? Active : Muted;
 
         void AddPage(string name, Panel page)
         {
@@ -78,34 +81,47 @@ internal sealed partial class PrepWindow
 
     private Panel SessionPage()
     {
-        var session = Card();
-        var workspace = Grid(1, FixedRow(33), FixedRow(43), FixedRow(69), FixedRow(35), FillRow(),
-            FixedRow(30), FixedRow(52), FixedRow(45), FixedRow(44));
+        var session = new Panel { Dock = DockStyle.Fill };
+        var workspace = Grid(2, FillRow());
+        workspace.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42));
+        workspace.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 58));
 
-        var transcriptHeader = Grid(2, FillRow());
-        transcriptHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        transcriptHeader.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        transcriptHeader.Controls.Add(Heading("Transcript"), 0, 0);
-        transcriptHeader.Controls.Add(micStatus, 1, 0);
-        workspace.Controls.Add(transcriptHeader, 0, 0);
-
-        var audio = Grid(2, FillRow());
-        audio.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        audio.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        var left = Card();
+        left.Margin = new Padding(0, 0, 12, 0);
+        var listening = Grid(1, FixedRow(40), FixedRow(31), FixedRow(38), FixedRow(42),
+            FixedRow(29), FixedRow(19), FillRow(), FixedRow(30));
+        listening.Controls.Add(Heading("Transcript"), 0, 0);
+        listening.Controls.Add(Label("Microphone"), 0, 1);
+        var sources = Grid(2, FillRow());
+        sources.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        sources.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         StyleSelector(devices, "Microphone");
-        devices.Margin = new Padding(0, 6, 10, 0);
-        audio.Controls.Add(devices, 0, 0);
-        audio.Controls.Add(Flow(start, stop), 1, 0);
-        workspace.Controls.Add(audio, 0, 1);
-        workspace.Controls.Add(Editor(transcript, "Start the mic to see the transcript here."), 0, 2);
+        devices.Margin = new Padding(0, 3, 8, 0);
+        sources.Controls.Add(devices, 0, 0);
+        sources.Controls.Add(Flow(refreshMic), 1, 0);
+        listening.Controls.Add(sources, 0, 2);
+        listening.Controls.Add(Flow(start, stop, testMic), 0, 3);
+        var meterHeader = Grid(2, FillRow());
+        meterHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        meterHeader.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        meterHeader.Controls.Add(Label("Input level"), 0, 0);
+        meterHeader.Controls.Add(micStatus, 1, 0);
+        listening.Controls.Add(meterHeader, 0, 4);
+        inputLevel.Margin = new Padding(0, 1, 0, 9);
+        listening.Controls.Add(inputLevel, 0, 5);
+        listening.Controls.Add(Editor(transcript, "Start the mic to transcribe speech. Use Test mic to check your input first."), 0, 6);
+        transcriptionStatus.Margin = new Padding(0, 6, 0, 0);
+        listening.Controls.Add(transcriptionStatus, 0, 7);
+        left.Controls.Add(listening);
+        workspace.Controls.Add(left, 0, 0);
 
-        var answerTitle = Heading("Answer");
-        answerTitle.Margin = new Padding(0, 4, 0, 0);
-        workspace.Controls.Add(answerTitle, 0, 3);
+        var right = Card();
+        var responding = Grid(1, FixedRow(40), FillRow(), FixedRow(29), FixedRow(58), FixedRow(44), FixedRow(45));
+        responding.Controls.Add(Heading("Answers"), 0, 0);
         chat.Font = new Font("Segoe UI", 12);
-        workspace.Controls.Add(Editor(chat, "Generate an answer from the transcript, a question, or a screenshot."), 0, 4);
-        workspace.Controls.Add(Label("Question (optional)"), 0, 5);
-        question.PlaceholderText = "Type a question or use the latest transcript";
+        responding.Controls.Add(Editor(chat, "Generate an answer from your transcript, a typed question, or a screenshot."), 0, 1);
+        responding.Controls.Add(Label("Question (optional)"), 0, 2);
+        question.ScrollBars = ScrollBars.None;
         var composer = Grid(2, FillRow());
         composer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         composer.ColumnStyles.Add(attachmentColumn);
@@ -114,7 +130,7 @@ internal sealed partial class PrepWindow
         preview.BackColor = Field;
         attachment.Controls.Add(preview);
         composer.Controls.Add(attachment, 1, 0);
-        workspace.Controls.Add(composer, 0, 6);
+        responding.Controls.Add(composer, 0, 3);
 
         var captureTools = Grid(2, FillRow());
         captureTools.Margin = new Padding(0, 5, 0, 0);
@@ -125,20 +141,23 @@ internal sealed partial class PrepWindow
         captureTools.Controls.Add(displays, 0, 0);
         capture.Text = "Capture screen";
         captureTools.Controls.Add(Flow(capture, remove), 1, 0);
-        workspace.Controls.Add(captureTools, 0, 7);
+        responding.Controls.Add(captureTools, 0, 4);
 
         star.ForeColor = Ink;
-        star.Margin = new Padding(4, 8, 12, 0);
-        var answerActions = Grid(2, FillRow());
-        answerActions.Margin = new Padding(0, 4, 0, 0);
-        answerActions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        answerActions.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        answerActions.Controls.Add(Flow(star, cancel), 0, 0);
-        answerActions.Controls.Add(Flow(send), 1, 0);
-        workspace.Controls.Add(answerActions, 0, 8);
+        star.Margin = new Padding(2, 8, 12, 0);
+        var actions = Grid(2, FillRow());
+        actions.Margin = new Padding(0, 5, 0, 0);
+        actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        actions.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        actions.Controls.Add(Flow(star, cancel), 0, 0);
+        actions.Controls.Add(Flow(send), 1, 0);
+        responding.Controls.Add(actions, 0, 5);
+        right.Controls.Add(responding);
+        workspace.Controls.Add(right, 1, 0);
         session.Controls.Add(workspace);
         return session;
     }
+
     private void ShowPage(int index)
     {
         pageHost.SuspendLayout();
@@ -165,11 +184,60 @@ internal sealed partial class PrepWindow
         control.Margin = new Padding(0, 0, 0, 8);
     }
 
-    private static Panel Card() => new()
+    private static Panel Card() => new WorkspaceCard
     {
-        Dock = DockStyle.Fill, BackColor = Surface, Padding = new Padding(12),
+        Dock = DockStyle.Fill, BackColor = Color.Transparent, Padding = new Padding(15),
         Margin = Padding.Empty
     };
+
+    private sealed class WorkspaceCard : Panel
+    {
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            base.OnPaintBackground(e);
+            int corner = Math.Min(LogicalToDeviceUnits(20), Math.Min(Width - 1, Height - 1));
+            if (corner < 2) return;
+            using var path = new GraphicsPath();
+            path.AddArc(0, 0, corner, corner, 180, 90);
+            path.AddArc(Width - corner - 1, 0, corner, corner, 270, 90);
+            path.AddArc(Width - corner - 1, Height - corner - 1, corner, corner, 0, 90);
+            path.AddArc(0, Height - corner - 1, corner, corner, 90, 90);
+            path.CloseFigure();
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using var brush = new SolidBrush(Surface);
+            using var border = new Pen(Line);
+            e.Graphics.FillPath(brush, path);
+            e.Graphics.DrawPath(border, path);
+        }
+    }
+
+    private sealed class SignalMeter : Control
+    {
+        private int level;
+
+        internal SignalMeter()
+        {
+            SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
+            AccessibleRole = AccessibleRole.ProgressBar;
+            TabStop = false;
+        }
+
+        internal void SetLevel(int value)
+        {
+            if (level == value) return;
+            level = value;
+            AccessibleDescription = $"Input level {level} percent";
+            Invalidate();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            using var track = new SolidBrush(Line);
+            using var signal = new SolidBrush(Accent);
+            e.Graphics.FillRectangle(track, ClientRectangle);
+            e.Graphics.FillRectangle(signal, 0, 0, Width * level / 100, Height);
+        }
+    }
 
     private static Panel Editor(TextBoxBase editor, string? emptyText = null)
     {

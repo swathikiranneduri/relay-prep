@@ -1,15 +1,15 @@
 # Relay Prep
 
-Relay Prep is a native Windows desktop assistant. It turns your selected microphone into a rolling transcript and generates short, first-person answers on demand. Windows capture exclusion is requested for both the launcher and the session.
+Relay Prep is a native Windows desktop assistant. Its single workspace shows the rolling microphone transcript beside on-demand answers. The window requests Windows capture exclusion.
 
 ## Install and run
 
 1. Download the Windows x64 installer from [GitHub Releases](https://github.com/swathikiranneduri/relay-prep/releases).
-2. Click **Open session** in the floating launcher. The appearance button switches both windows between **Transparent** and **Dark**. Open **Settings** in the session and enter a key from the [OpenAI Platform API keys page](https://platform.openai.com/api-keys). Windows encrypts the saved key for your account. A configured process-level `OPENAI_API_KEY` also works.
+2. Launch Relay Prep. The appearance button switches between **Transparent** and **Dark**. Open **Settings** and enter a key from the [OpenAI Platform API keys page](https://platform.openai.com/api-keys). Windows encrypts the saved key for your account. A configured process-level `OPENAI_API_KEY` also works.
 3. Add résumé, job description, or notes in their tabs. Paste PDF text, or import TXT, Markdown, or DOCX files. Context stays in memory until you close the app. Each context field sends up to 24,000 characters.
-4. Select a microphone and choose **Start mic**. Spoken chunks are sent to OpenAI for transcription about every three seconds. **Stop mic** releases the device and finishes any queued transcription. The microphone input is whatever the selected device provides.
+4. Select a microphone. **Test mic** measures the input locally without an upload. **Start mic** sends audio to OpenAI for transcription in roughly two-second chunks. **Stop mic** releases the device and finishes queued transcription. **Refresh** reloads the Windows input list.
 5. Press **Ctrl+Enter** or click **Generate**. If Windows cannot register the shortcut globally, the header reads **Ctrl+Enter in app only**. Choose **STAR answer** for a structured format. You can type a question to override the transcript.
-6. To ask about your screen, select a display and click **Capture screen**. Review the thumbnail or remove it. **Generate** submits the attached image with your optional question. The app applies exclusion before showing either window and checks Windows affinity before taking a screenshot.
+6. To ask about your screen, select a display and click **Capture screen**. Review the thumbnail or remove it. **Generate** submits the attached image with your optional question. The app applies exclusion before showing the window and checks Windows affinity before taking a screenshot.
 
 Use **Always on top** in Settings to control whether the session stays above other windows. Chat, transcript, context, and previews stay in app memory. OpenAI receives the inputs needed for the requested operation.
 
