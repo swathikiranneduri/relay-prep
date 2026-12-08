@@ -1,4 +1,8 @@
-Run **RelayPrep-Setup-win-x64.exe** to install Relay Prep 0.6.0 for your Windows account. This installer is unsigned.
+Run **RelayPrep-Setup-win-x64.exe** to install Relay Prep 0.7.0 for your Windows account. This installer is unsigned.
+
+- The resizable workspace gives more room to Answers and puts Docs, Notes, and Settings along the bottom. Hide the transcript for more room. It folds away by default in narrow windows and can be restored above Answers.
+- Requested flowcharts and architecture overviews appear as previews beside the response. Click to expand, zoom, fit, or go back inside the same window. Capture exclusion starts on for the entire workspace.
+- Add or remove individual response notes. Docs includes separate editors for your resume and job description. Paste text, drop a supported file, or enter its path.
 
 - Every answer gets a page. Use the arrows above Answers to revisit previous responses. Code gets syntax labels and monospace formatting. Supported flowcharts render as diagrams with a text view.
 - Use Notes to set response preferences such as length, tone, and format.

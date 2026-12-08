@@ -19,7 +19,9 @@ internal sealed partial class PrepWindow : Form
     private readonly RichTextBox chat = Reader("Generated answers");
     private readonly TextBox resume = Box("Paste your résumé or import it");
     private readonly TextBox job = Box("Paste a job description or import it");
-    private readonly TextBox notes = Box("Describe how answers should sound, or add facts and examples");
+    private readonly TextBox noteEditor = Box("Describe how answers should sound, or add facts and examples");
+    private readonly List<string> notes = [""];
+    private int activeNote;
     private readonly TextBox keyInput = new() { UseSystemPasswordChar = true, Width = 240, AccessibleName = "OpenAI Platform API key" };
     private readonly CheckBox star = new() { Text = "STAR answer", AutoSize = true };
     private readonly CheckBox pin = new() { Text = "Always on top", AutoSize = true };
@@ -87,7 +89,8 @@ internal sealed partial class PrepWindow : Form
         {
             lifetime.Cancel();
             preview.Image?.Dispose();
-            diagramImage.Image?.Dispose();
+            diagramImage.Image = null;
+            diagramPreview.Image?.Dispose();
             opacityApply.Dispose();
             http.Dispose();
         };
@@ -142,7 +145,7 @@ internal sealed partial class PrepWindow : Form
         BuildLayout();
         PerformAutoScale();
         Rectangle screen = Screen.FromPoint(Location).WorkingArea;
-        MinimumSize = LimitToScreen(LogicalToDeviceUnits(new Size(875, 580)), screen.Size);
+        MinimumSize = LimitToScreen(LogicalToDeviceUnits(new Size(470, 450)), screen.Size);
         Size preferred = LimitToScreen(SizeFromClientSize(LogicalToDeviceUnits(new Size(1040, 630))), screen.Size);
         Size = preferred;
         ResumeLayout(performLayout: true);
@@ -270,16 +273,34 @@ internal sealed partial class PrepWindow : Form
         var page = Card();
         var save = Button("Save key", accent: true);
         var clear = Button("Forget saved key");
-        var body = Grid(1, AutoRow(), AutoRow(), AutoRow(), AutoRow(), AutoRow(), AutoRow(), AutoRow(), AutoRow());
-        body.Controls.Add(Heading("OpenAI Platform"), 0, 0);
-        body.Controls.Add(Label("API key"), 0, 1);
+        var body = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoScroll = true, WrapContents = true };
+        var account = Grid(1, AutoRow(), AutoRow(), AutoRow(), AutoRow(), AutoRow(), AutoRow());
+        account.Margin = new Padding(0, 0, 12, 0);
+        account.Controls.Add(Heading("OpenAI Platform"), 0, 0);
         keyInput.BackColor = Field;
         keyInput.ForeColor = Ink;
-        body.Controls.Add(Flow(keyInput, save, clear), 0, 2);
-        body.Controls.Add(Label("Windows encrypts your saved API key."), 0, 3);
-        body.Controls.Add(Flow(pin), 0, 4);
+        keyInput.PlaceholderText = "API key";
+        keyInput.Dock = DockStyle.Top;
+        account.Controls.Add(keyInput, 0, 1);
+        account.Controls.Add(Flow(save, clear), 0, 2);
+        account.Controls.Add(Label("Windows encrypts your saved API key."), 0, 3);
+        pin.ForeColor = Ink;
+        account.Controls.Add(Flow(pin), 0, 4);
+        account.Controls.Add(Flow(appearance), 0, 5);
+        body.Controls.Add(account);
+        var controls = Grid(1, AutoRow(), FixedRow(42), AutoRow(), AutoRow(), AutoRow(), AutoRow());
+        controls.Controls.Add(Heading("Microphone and display"), 0, 0);
+        var mic = Grid(2, FillRow());
+        mic.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        mic.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        StyleSelector(devices, "Microphone");
+        mic.Controls.Add(devices, 0, 0);
+        mic.Controls.Add(Flow(refreshMic, testMic), 1, 0);
+        controls.Controls.Add(mic, 0, 1);
         economy.ForeColor = Ink;
-        body.Controls.Add(Flow(economy), 0, 5);
+        controls.Controls.Add(Flow(economy), 0, 2);
+        StyleSelector(displays, "Display to capture");
+        controls.Controls.Add(displays, 0, 3);
         var opacityLabel = Label($"Window opacity: {opacityPercent}%");
         opacitySlider.Value = opacityPercent;
         opacitySlider.AccessibleName = "Window opacity";
@@ -291,8 +312,21 @@ internal sealed partial class PrepWindow : Form
             opacityApply.Stop();
             opacityApply.Start();
         };
-        body.Controls.Add(opacityLabel, 0, 6);
-        body.Controls.Add(Flow(opacitySlider), 0, 7);
+        controls.Controls.Add(opacityLabel, 0, 4);
+        controls.Controls.Add(Flow(opacitySlider), 0, 5);
+        body.Controls.Add(controls);
+        body.SizeChanged += (_, _) =>
+        {
+            int width = body.ClientSize.Width;
+            int sectionWidth = width < LogicalToDeviceUnits(710)
+                ? Math.Max(1, width - LogicalToDeviceUnits(22))
+                : (width - LogicalToDeviceUnits(24)) / 2;
+            foreach (Control section in body.Controls)
+            {
+                section.Dock = DockStyle.None;
+                section.Size = new Size(sectionWidth, LogicalToDeviceUnits(182));
+            }
+        };
         page.Controls.Add(body);
         save.Click += (_, _) =>
         {
@@ -325,27 +359,106 @@ internal sealed partial class PrepWindow : Form
         return page;
     }
 
+    private Panel DocsPage()
+    {
+        var panel = new Panel { Dock = DockStyle.Fill };
+        var layout = Grid(2, FillRow());
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        var left = ContextPage("Resume", resume);
+        left.Margin = new Padding(0, 0, 10, 0);
+        layout.Controls.Add(left, 0, 0);
+        layout.Controls.Add(ContextPage("Job description", job), 1, 0);
+        panel.Controls.Add(layout);
+        return panel;
+    }
+
     private Panel ContextPage(string name, TextBox editor)
     {
         var page = Card();
         var grid = Grid(1, new RowStyle(SizeType.AutoSize), new RowStyle(SizeType.AutoSize),
             new RowStyle(SizeType.Percent, 100));
-        var load = Button("Import text or DOCX");
+        var path = new TextBox
+        {
+            AccessibleName = name + " file path", PlaceholderText = "Path to a TXT, MD, or DOCX file",
+            Dock = DockStyle.Top, BackColor = Field, ForeColor = Ink
+        };
+        var load = Button("Import");
         load.Click += (_, _) =>
         {
-            using var picker = new OpenFileDialog { Filter = "Context files|*.txt;*.md;*.docx", CheckFileExists = true };
-            if (picker.ShowDialog(this) != DialogResult.OK) return;
+            string file = path.Text.Trim().Trim('"');
+            if (file.Length > 0) Import(file);
+        };
+        void Import(string file)
+        {
             try
             {
-                editor.Text = ReadContext(picker.FileName);
+                string extension = Path.GetExtension(file).ToLowerInvariant();
+                if (extension is not (".txt" or ".md" or ".docx")) throw new IOException();
+                editor.Text = ReadContext(file);
+                path.Clear();
                 message.Text = $"{name} added for this session.";
             }
             catch (Exception) { message.Text = "Could not open that document. You can paste its text."; }
+        }
+        editor.AllowDrop = true;
+        editor.DragEnter += (_, args) => args.Effect = args.Data?.GetDataPresent(DataFormats.FileDrop) == true
+            ? DragDropEffects.Copy : DragDropEffects.None;
+        editor.DragDrop += (_, args) =>
+        {
+            if (args.Data?.GetData(DataFormats.FileDrop) is string[] { Length: 1 } files) Import(files[0]);
         };
         grid.Controls.Add(Heading(name), 0, 0);
-        grid.Controls.Add(Flow(load), 0, 1);
+        var import = Grid(2, FillRow());
+        import.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        import.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        import.Controls.Add(path, 0, 0);
+        import.Controls.Add(Flow(load), 1, 0);
+        grid.Controls.Add(import, 0, 1);
         grid.Controls.Add(Editor(editor), 0, 2);
         page.Controls.Add(grid);
+        return page;
+    }
+
+    private Panel NotesPage()
+    {
+        var page = Card();
+        var layout = Grid(1, FixedRow(42), FillRow());
+        var picker = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 150 };
+        StyleSelector(picker, "Response note");
+        var add = Button("+ Add note");
+        var removeNote = Button("Remove note");
+        int sequence = 1;
+        picker.Items.Add("Note 1");
+        picker.SelectedIndex = 0;
+        removeNote.Enabled = false;
+        picker.SelectedIndexChanged += (_, _) =>
+        {
+            if (picker.SelectedIndex < 0) return;
+            activeNote = picker.SelectedIndex;
+            noteEditor.Text = notes[activeNote];
+        };
+        noteEditor.TextChanged += (_, _) => notes[activeNote] = noteEditor.Text;
+        add.Click += (_, _) =>
+        {
+            notes.Add("");
+            picker.SelectedIndex = picker.Items.Add($"Note {++sequence}");
+            removeNote.Enabled = true;
+            noteEditor.Focus();
+        };
+        removeNote.Click += (_, _) =>
+        {
+            int index = activeNote;
+            notes.RemoveAt(index);
+            picker.Items.RemoveAt(index);
+            picker.SelectedIndex = Math.Min(index, notes.Count - 1);
+            activeNote = picker.SelectedIndex;
+            noteEditor.Text = notes[activeNote];
+            removeNote.Enabled = notes.Count > 1;
+        };
+        layout.Controls.Add(Flow(picker, add, removeNote), 0, 0);
+        layout.Controls.Add(Editor(noteEditor), 0, 1);
+        page.Controls.Add(layout);
         return page;
     }
 
@@ -542,16 +655,15 @@ internal sealed partial class PrepWindow : Form
             ? "Explain what is shown in the attached screenshot. Use the conversation only when it helps interpret the image."
             : prompt;
         var input = new AnswerInput(Limit(requestQuestion, 5000), recent, Limit(resume.Text, 24_000),
-            Limit(job.Text, 24_000), Limit(notes.Text, 24_000), star.Checked, image);
+            Limit(job.Text, 24_000), Limit(string.Join("\n\n", notes.Where(note => !string.IsNullOrWhiteSpace(note))), 24_000), star.Checked, image);
         using var session = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         session.CancelAfter(TimeSpan.FromSeconds(90));
         answer = session;
         send.Enabled = false;
         cancel.Visible = cancel.Enabled = true;
         ShowPage(0);
-        var page = answerPages.Add(prompt.Length > 0 ? Limit(prompt, 5000)
+        var page = BeginAnswer(prompt.Length > 0 ? Limit(prompt, 5000)
             : image is not null ? "Screenshot" : "Latest transcript");
-        RenderAnswer();
         if (image is not null && ReferenceEquals(image, screenshot)) SetScreenshot(null);
         question.Clear();
         message.Text = "Generating…";
@@ -572,8 +684,7 @@ internal sealed partial class PrepWindow : Form
         finally
         {
             answer = null;
-            page.Finished = true;
-            if (!IsDisposed && answerPages.Current == page) RenderAnswer();
+            FinishAnswer(page);
             if (!IsDisposed) { send.Enabled = true; cancel.Visible = cancel.Enabled = false; }
         }
     }

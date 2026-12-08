@@ -68,7 +68,7 @@ internal static class Checks
             window.ClientSize = size;
             Application.DoEvents();
             foreach (Button page in Descendants(window).OfType<Button>().Where(button =>
-                button.Visible && button.Text is "Session" or "Resume" or "Job" or "Notes" or "Settings"))
+                button.Visible && button.Text is "Session" or "Docs" or "Notes" or "Settings"))
             {
                 page.PerformClick();
                 Application.DoEvents();
@@ -77,6 +77,7 @@ internal static class Checks
                 {
                     Size preferred = control.GetPreferredSize(Size.Empty);
                     int height = control is ComboBox ? control.Font.Height + 4 : preferred.Height;
+                    if (control.Parent is ScrollableControl { AutoScroll: true }) continue;
                     if (control.Height < height || control.Left < 0 || control.Right > control.Parent!.ClientSize.Width ||
                         control.Top < 0 || control.Bottom > control.Parent.ClientSize.Height)
                         layoutErrors.Add($"Clipped '{control.Text}' at {size}: {control.Bounds}, preferred {preferred}, parent {control.Parent!.ClientRectangle}.");
@@ -85,7 +86,8 @@ internal static class Checks
                 {
                     RichTextBox answerBox = Descendants(window).OfType<RichTextBox>().Single(box => box.AccessibleName == "Generated answers");
                     RichTextBox transcriptBox = Descendants(window).OfType<RichTextBox>().Single(box => box.AccessibleName == "Recent microphone transcript");
-                    if (transcriptBox.Parent!.RectangleToScreen(transcriptBox.Parent.ClientRectangle).Right >=
+                    var visibility = Descendants(window).OfType<Button>().Single(button => button.Text.EndsWith(" transcript"));
+                    if (visibility.Text == "Hide transcript" && transcriptBox.Parent!.RectangleToScreen(transcriptBox.Parent.ClientRectangle).Right >=
                         answerBox.Parent!.RectangleToScreen(answerBox.Parent.ClientRectangle).Left)
                         layoutErrors.Add($"Transcript and answer panes are not side by side at {size}.");
                     if (answerBox.Parent!.Height < window.LogicalToDeviceUnits(85))
@@ -95,6 +97,34 @@ internal static class Checks
         }
         if (layoutErrors.Count > 0) throw new Exception(string.Join(Environment.NewLine, layoutErrors));
         Console.WriteLine($"PASS: navigation, labels, and controls fit at default, minimum, and large window sizes (DPI {window.DeviceDpi}).");
+
+        Button FindButton(string label) => Descendants(window).OfType<Button>().Single(button => button.Text == label);
+        FindButton("Session").PerformClick();
+        var answerPage = window.BeginAnswer("How does the request flow?");
+        answerPage.Text.Append("The gateway routes requests to the service.\n\n```mermaid\nflowchart TD\nA[Client] --> B[Gateway]\nB --> C[Service]\n```");
+        window.FinishAnswer(answerPage);
+        Application.DoEvents();
+        Require(Descendants(window).OfType<PictureBox>().Any(picture =>
+            picture.AccessibleName == "Diagram preview" && picture.Visible && picture.Image is not null),
+            "A completed diagram appears alongside the answer.");
+        FindButton("Expand diagram").PerformClick();
+        Application.DoEvents();
+        Require(FindButton("Back to answer").Visible && WindowsFeatures.IsProtected(window.Handle) &&
+            Application.OpenForms.Count == 1, "The expanded diagram stays inside the protected window.");
+        FindButton("+").PerformClick();
+        FindButton("Fit").PerformClick();
+        FindButton("Back to answer").PerformClick();
+        Require(FindButton("Expand diagram").Visible, "Back to answer returns to the diagram preview.");
+        FindButton("Hide transcript").PerformClick();
+        Require(FindButton("Show transcript").Visible, "The transcript can be hidden independently.");
+        FindButton("Show transcript").PerformClick();
+        Require(FindButton("Hide transcript").Visible, "The transcript can be restored.");
+        FindButton("Notes").PerformClick();
+        FindButton("+ Add note").PerformClick();
+        var notePicker = Descendants(window).OfType<ComboBox>().Single(box => box.AccessibleName == "Response note");
+        Require(notePicker.Items.Count == 2, "Additional response notes can be created.");
+        FindButton("Remove note").PerformClick();
+        Require(notePicker.Items.Count == 1, "An individual response note can be removed.");
 
         if (previewPath is not null)
         {
@@ -129,6 +159,11 @@ internal static class Checks
         Require(Application.OpenForms.OfType<PrepWindow>().Count() == 1, "Relay Prep uses one workspace window.");
         Require(WindowsFeatures.IsProtected(window.Handle) && !window.ShowInTaskbar,
             "Transparent mode retains capture exclusion and hides the running taskbar button.");
+        var diagramPage = window.BeginAnswer("Architecture overview");
+        diagramPage.Text.Append("```mermaid\nflowchart TD\nA[Client] --> B[Gateway]\nB --> C[Service]\n```");
+        window.FinishAnswer(diagramPage);
+        Descendants(window).OfType<Button>().Single(button => button.Text == "Expand diagram").PerformClick();
+        Application.DoEvents();
         CheckCapturePixel(window, baseline);
         window.SetOpacityPercent(48);
         window.SetAppearance(true);
@@ -178,7 +213,10 @@ internal static class Checks
         using var bytes = new MemoryStream(capture.GetAwaiter().GetResult());
         using var image = new Bitmap(bytes);
         Color captured = image.GetPixel(0, 0);
-        Require((captured.ToArgb() == expected.ToArgb()) == expectExclusion,
+        // A composited display can round a color channel by one code value.
+        bool showsBaseline = Math.Abs(captured.R - expected.R) <= 1 &&
+            Math.Abs(captured.G - expected.G) <= 1 && Math.Abs(captured.B - expected.B) <= 1;
+        Require(showsBaseline == expectExclusion,
             $"{window.Text} at {window.Opacity:P0} opacity matches the expected local capture behavior (captured #{captured.ToArgb():X8}, baseline #{expected.ToArgb():X8}).");
     }
 
